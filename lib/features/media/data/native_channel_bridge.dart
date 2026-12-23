@@ -31,6 +31,8 @@ class NativeChannelBridge {
       EventChannel('com.onda.app/download_events');
   static const _storageChannel = MethodChannel('com.onda.app/storage');
   static const _subtitlesChannel = MethodChannel('com.onda.app/subtitles');
+  static const _intentsChannel = MethodChannel('com.onda.app/intents');
+  static const _intentEventsChannel = EventChannel('com.onda.app/intent_events');
 
   Future<NativeEngineInfo> getEngineInfo() async {
     try {
@@ -143,6 +145,57 @@ class NativeChannelBridge {
     }
   }
 
+  Future<MediaItem> fetchVideoItem(String videoUrlOrId) async {
+    try {
+      final raw = await _youtubeChannel.invokeMapMethod<Object?, Object?>(
+        'fetchVideoItem',
+        <String, dynamic>{'videoId': videoUrlOrId},
+      );
+      if (raw == null) {
+        throw const NativeExtractorException('Could not load YouTube video.');
+      }
+      return MediaItem.fromNativeMap(raw);
+    } on MissingPluginException {
+      throw const NativeExtractorException(
+        'Direct link loading is available on Android.',
+      );
+    } on PlatformException catch (e) {
+      throw NativeExtractorException(
+        e.message ?? 'Could not load YouTube video.',
+      );
+    }
+  }
+
+  Future<ImportedPlaylist> importPlaylist(String urlOrId) async {
+    try {
+      final raw = await _youtubeChannel.invokeMapMethod<Object?, Object?>(
+        'importPlaylist',
+        <String, dynamic>{'url': urlOrId},
+      );
+      if (raw == null) {
+        throw const NativeExtractorException('Playlist data unavailable.');
+      }
+      final items = (raw['items'] as List<dynamic>? ?? const [])
+          .whereType<Map<Object?, Object?>>()
+          .map(MediaItem.fromNativeMap)
+          .toList(growable: false);
+      return ImportedPlaylist(
+        name: (raw['name'] as String?) ?? 'Imported Playlist',
+        url: (raw['url'] as String?) ?? urlOrId,
+        uploaderName: (raw['uploaderName'] as String?) ?? '',
+        items: items,
+      );
+    } on MissingPluginException {
+      throw const NativeExtractorException(
+        'Playlist import is available on Android.',
+      );
+    } on PlatformException catch (e) {
+      throw NativeExtractorException(
+        e.message ?? 'Could not import YouTube playlist.',
+      );
+    }
+  }
+
   Future<ResolvedMediaStreams> resolveStreams(String videoId) async {
     try {
       final raw = await _youtubeChannel.invokeMapMethod<Object?, Object?>(
@@ -168,6 +221,36 @@ class NativeChannelBridge {
           .where((o) => o.url.isNotEmpty)
           .toList(growable: false);
 
+      final audioTracks = (raw['audioTracks'] as List<dynamic>? ?? const [])
+          .whereType<Map<Object?, Object?>>()
+          .map((m) {
+            final trackFallbacks =
+                (m['fallbackStreams'] as List<dynamic>? ?? const [])
+                    .whereType<Map<Object?, Object?>>()
+                    .map(
+                      (f) => FallbackStream(
+                        url: (f['url'] as String?) ?? '',
+                        mimeType: (f['mimeType'] as String?) ?? '',
+                      ),
+                    )
+                    .where((f) => f.url.isNotEmpty)
+                    .toList(growable: false);
+            return AudioTrackOption(
+              id: (m['id'] as String?) ?? 'orig',
+              label: (m['label'] as String?) ?? 'Original',
+              language: (m['language'] as String?) ?? '',
+              isOriginal: (m['isOriginal'] as bool?) ?? false,
+              trackType: (m['trackType'] as String?) ?? 'default',
+              url: (m['url'] as String?) ?? '',
+              mimeType: (m['mimeType'] as String?) ?? 'audio/mp4',
+              bitrateKbps: (m['bitrateKbps'] as num?)?.toInt() ?? 128,
+              format: (m['format'] as String?) ?? 'm4a',
+              fallbackStreams: trackFallbacks,
+            );
+          })
+          .where((t) => t.url.isNotEmpty)
+          .toList(growable: false);
+
       final videoList = (raw['videoStreams'] as List<dynamic>? ?? const [])
           .whereType<Map<Object?, Object?>>()
           .map(
@@ -183,8 +266,14 @@ class NativeChannelBridge {
           .where((o) => o.url.isNotEmpty)
           .toList(growable: false);
 
+      final chapters = (raw['chapters'] as List<dynamic>? ?? const [])
+          .whereType<Map<Object?, Object?>>()
+          .map(MediaChapter.fromNativeMap)
+          .toList(growable: false);
+
       final bestAudio = (raw['bestAudioUrl'] as String?) ?? '';
       final bestMime = (raw['bestAudioMimeType'] as String?) ?? '';
+      final bestTrackKey = (raw['bestAudioTrackKey'] as String?) ?? 'orig';
       final fallbacks = (raw['fallbackStreams'] as List<dynamic>? ?? const [])
           .whereType<Map<Object?, Object?>>()
           .map(
@@ -206,9 +295,12 @@ class NativeChannelBridge {
         videoId: videoId,
         bestAudioUrl: bestAudio,
         bestAudioMimeType: bestMime,
+        bestAudioTrackKey: bestTrackKey,
         fallbackStreams: fallbacks,
         audioOptions: audioList,
+        audioTracks: audioTracks,
         videoOptions: videoList,
+        chapters: chapters,
         isNativeResolved: true,
       );
     } on MissingPluginException {
@@ -231,6 +323,7 @@ class NativeChannelBridge {
     String? artworkUrl,
     int startPositionMs = 0,
     String? mimeType,
+    String? audioTrackKey,
     List<FallbackStream> fallbackStreams = const [],
   }) async {
     try {
@@ -245,6 +338,8 @@ class NativeChannelBridge {
           'isLocal': isLocal,
           'startPositionMs': startPositionMs,
           'mimeType': mimeType,
+          if (audioTrackKey != null && audioTrackKey.isNotEmpty)
+            'audioTrackKey': audioTrackKey,
           'fallbackStreams': fallbackStreams
               .map((f) => <String, String>{'url': f.url, 'mimeType': f.mimeType})
               .toList(growable: false),
@@ -304,12 +399,47 @@ class NativeChannelBridge {
     }
   }
 
+  Future<bool> setPreampDb(int db) async {
+    try {
+      return await _playerChannel.invokeMethod<bool>(
+            'setPreampDb',
+            <String, dynamic>{'preampDb': db.clamp(0, 9)},
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   Stream<Map<Object?, Object?>> playerEvents() {
     try {
       return _playerEventsChannel
           .receiveBroadcastStream()
           .where((event) => event is Map<Object?, Object?>)
           .cast<Map<Object?, Object?>>();
+    } on MissingPluginException {
+      return const Stream.empty();
+    }
+  }
+
+  Future<String?> getPendingSharedUrl() async {
+    try {
+      return await _intentsChannel.invokeMethod<String>('getPendingUrl');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Stream<String> incomingSharedUrls() {
+    try {
+      return _intentEventsChannel
+          .receiveBroadcastStream()
+          .where((event) => event is String && event.isNotEmpty)
+          .cast<String>();
     } on MissingPluginException {
       return const Stream.empty();
     }
@@ -351,6 +481,35 @@ class NativeChannelBridge {
         <String, dynamic>{
           'folderName': folderName,
           'entries': entries,
+        },
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<String?> saveSubtitleFile({
+    required String baseFileName,
+    required String content,
+    required String extension,
+    String category = 'subtitles',
+    String? folderName,
+    String? siblingMediaPath,
+  }) async {
+    try {
+      return await _downloadChannel.invokeMethod<String>(
+        'saveSubtitleFile',
+        <String, dynamic>{
+          'baseFileName': baseFileName,
+          'content': content,
+          'extension': extension,
+          'category': category,
+          if (folderName != null && folderName.trim().isNotEmpty)
+            'folderName': folderName.trim(),
+          if (siblingMediaPath != null && siblingMediaPath.trim().isNotEmpty)
+            'siblingMediaPath': siblingMediaPath.trim(),
         },
       );
     } on MissingPluginException {

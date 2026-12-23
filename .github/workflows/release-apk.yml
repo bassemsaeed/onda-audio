@@ -38,22 +38,22 @@ jobs:
         run: |
           cd build/app/outputs/flutter-apk
           ls -lh
-          cp app-arm64-v8a-release.apk onda-v1.5.0-arm64-v8a.apk
-          cp app-armeabi-v7a-release.apk onda-v1.5.0-armeabi-v7a.apk
-          cp app-x86_64-release.apk onda-v1.5.0-x86_64.apk
+          cp app-arm64-v8a-release.apk onda-v1.6.0-arm64-v8a.apk
+          cp app-armeabi-v7a-release.apk onda-v1.6.0-armeabi-v7a.apk
+          cp app-x86_64-release.apk onda-v1.6.0-x86_64.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.5.0 >/dev/null 2>&1; then
-            gh release upload v1.5.0 \
-              build/app/outputs/flutter-apk/onda-v1.5.0-*.apk \
+          if gh release view v1.6.0 >/dev/null 2>&1; then
+            gh release upload v1.6.0 \
+              build/app/outputs/flutter-apk/onda-v1.6.0-*.apk \
               --clobber
           else
-            gh release create v1.5.0 \
-              build/app/outputs/flutter-apk/onda-v1.5.0-*.apk \
-              --title "Onda v1.5.0 — Persistent Lists, Folder Downloads & History" \
-              --notes "Fixed the critical persistence race where playing a video could wipe saved lists (OndaLocalStore now awaits an in-flight load Future before any read/write, merges early mutations, and keeps an atomic .bak backup). Added Download Full List as Folder (lists/<Name>/ with numbered Unicode/Arabic-safe filenames, atomic .part temp files, just-in-time stream resolution, skip-completed/live/duplicate handling, usable-space checks, cancellation, single-track failure tolerance, and ordered .m3u manifests), List Rename + confirmed Delete with Undo SnackBar, and Watch / Listening History with resume progress and JSON backup round-trip." \
+            gh release create v1.6.0 \
+              build/app/outputs/flutter-apk/onda-v1.6.0-*.apk \
+              --title "Onda v1.6.0 — Original Audio, Chapters, Share Sheet & More" \
+              --notes "Fixed auto-dubbed Arabic audio selection by strictly prioritizing Original audio tracks (plus a live Audio Track switcher with track-scoped SimpleCache keys). Fixed player top bar overflow with compact LIVE/BUF/OFF micro-pills and tighter action buttons. Added native LoudnessEnhancer Volume Boost (Off / +3 / +6 / +9 dB), YouTube Chapters on the waveform scrubber with jump sheet, local Followed Channels (zero login), Import YouTube Playlist by URL (capped at 150 items, deduped), Android Share Sheet / deep link Open with Onda, and Save Subtitles (.srt / .txt) directly next to downloads. Skip Silence intentionally omitted per user request." \
               --latest
           fi

@@ -8,6 +8,8 @@ abstract interface class MediaRepository {
   Future<List<MediaItem>> searchYoutube(String query, {ContentType? filter});
   Future<List<ChannelItem>> searchChannels(String query);
   Future<ChannelPageData> fetchChannelVideos(String channelUrl);
+  Future<MediaItem> fetchVideoItem(String videoUrlOrId);
+  Future<ImportedPlaylist> importPlaylist(String urlOrId);
   Future<ResolvedMediaStreams> resolveStreams(MediaItem item);
   Future<NativeEngineInfo> getEngineInfo();
 }
@@ -52,6 +54,14 @@ class NativeMediaRepository implements MediaRepository {
   @override
   Future<ChannelPageData> fetchChannelVideos(String channelUrl) =>
       _bridge.fetchChannelVideos(channelUrl);
+
+  @override
+  Future<MediaItem> fetchVideoItem(String videoUrlOrId) =>
+      _bridge.fetchVideoItem(videoUrlOrId);
+
+  @override
+  Future<ImportedPlaylist> importPlaylist(String urlOrId) =>
+      _bridge.importPlaylist(urlOrId);
 
   @override
   Future<ResolvedMediaStreams> resolveStreams(MediaItem item) =>

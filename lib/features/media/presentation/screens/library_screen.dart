@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -13,6 +14,7 @@ import '../../../settings/presentation/providers/settings_provider.dart';
 import '../../../settings/presentation/screens/settings_screen.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
+import 'channel_screen.dart';
 
 /// Personal Library tab in Material 3 Expressive style:
 /// tonal pinned bento grid, working cross-track bookmarks, and grouped lists.
@@ -26,6 +28,7 @@ class LibraryScreen extends ConsumerWidget {
     final lists = ref.watch(mediaListsProvider);
     final bookmarks = ref.watch(bookmarksProvider);
     final history = ref.watch(watchHistoryProvider);
+    final followed = ref.watch(followedChannelsProvider);
     final batch = ref.watch(listBatchProvider);
 
     final pinned = lists.where((l) => l.pinned).toList(growable: false);
@@ -45,12 +48,23 @@ class LibraryScreen extends ConsumerWidget {
                   children: [
                     Text('Library', style: text.headlineMedium),
                     const Spacer(),
+                    IconButton.filledTonal(
+                      tooltip: 'Import Playlist URL',
+                      onPressed: () => _showImportPlaylistSheet(context),
+                      style: IconButton.styleFrom(
+                        backgroundColor:
+                            Theme.of(context).colorScheme.surfaceContainer,
+                        foregroundColor: c.inkPrimary,
+                      ),
+                      icon: const Icon(LucideIcons.link, size: 18),
+                    ),
+                    const SizedBox(width: 6),
                     FilledButton.tonalIcon(
                       onPressed: () => _showCreateListSheet(context),
                       icon: const Icon(LucideIcons.plus, size: 17),
                       label: const Text('New List'),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     IconButton.filledTonal(
                       tooltip: 'Settings',
                       onPressed: () {
@@ -62,7 +76,8 @@ class LibraryScreen extends ConsumerWidget {
                         );
                       },
                       style: IconButton.styleFrom(
-                        backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
+                        backgroundColor:
+                            Theme.of(context).colorScheme.surfaceContainer,
                         foregroundColor: c.inkPrimary,
                       ),
                       icon: const Icon(LucideIcons.settings, size: 19),
@@ -80,6 +95,37 @@ class LibraryScreen extends ConsumerWidget {
                   child: _ListBatchBanner(batch: batch),
                 ),
               ),
+
+            // Locally Followed Channels Rail
+            if (followed.isNotEmpty) ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                  child: Row(
+                    children: [
+                      Text('Following', style: text.titleLarge),
+                      const SizedBox(width: 8),
+                      Text('${followed.length}', style: text.labelMedium),
+                    ],
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 92,
+                  child: ListView.separated(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    itemCount: followed.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 12),
+                    itemBuilder: (context, index) =>
+                        _FollowedChannelChip(channel: followed[index]),
+                  ),
+                ),
+              ),
+              const SliverToBoxAdapter(child: SizedBox(height: 22)),
+            ],
 
             // Watch / Listening History Rail
             if (history.isNotEmpty) ...[
@@ -223,6 +269,16 @@ class LibraryScreen extends ConsumerWidget {
       isScrollControlled: true,
       useSafeArea: true,
       builder: (_) => const _CreateListSheet(),
+    );
+  }
+
+  void _showImportPlaylistSheet(BuildContext context) {
+    HapticFeedback.lightImpact();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => const _ImportPlaylistSheet(),
     );
   }
 
@@ -1356,4 +1412,186 @@ String _formatRelativeTime(DateTime time) {
   if (diff.inDays < 7) return '${diff.inDays}d ago';
   return '${time.day}/${time.month}';
 }
+
+class _FollowedChannelChip extends StatelessWidget {
+  const _FollowedChannelChip({required this.channel});
+
+  final ChannelItem channel;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+
+    return SizedBox(
+      width: 72,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => ChannelScreen(channel: channel),
+            ),
+          );
+        },
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            CircleAvatar(
+              radius: 26,
+              backgroundColor: scheme.surfaceContainerHigh,
+              backgroundImage: channel.avatarUrl.startsWith('http')
+                  ? CachedNetworkImageProvider(channel.avatarUrl)
+                  : null,
+              child: channel.avatarUrl.startsWith('http')
+                  ? null
+                  : Text(
+                      channel.name.isNotEmpty
+                          ? channel.name[0].toUpperCase()
+                          : 'C',
+                      style: text.titleMedium,
+                    ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              channel.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: text.labelSmall,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ImportPlaylistSheet extends ConsumerStatefulWidget {
+  const _ImportPlaylistSheet();
+
+  @override
+  ConsumerState<_ImportPlaylistSheet> createState() =>
+      _ImportPlaylistSheetState();
+}
+
+class _ImportPlaylistSheetState extends ConsumerState<_ImportPlaylistSheet> {
+  final TextEditingController _controller = TextEditingController();
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final raw = _controller.text.trim();
+    if (raw.isEmpty || _loading) return;
+    if (!isYoutubePlaylistUrl(raw)) {
+      setState(() => _error = 'Paste a YouTube playlist URL or ID (PL...)');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final imported =
+          await ref.read(mediaRepositoryProvider).importPlaylist(raw);
+      if (!mounted) return;
+      final listsNotifier = ref.read(mediaListsProvider.notifier);
+      final created = listsNotifier.createList(
+        name: imported.name,
+        accentType: imported.items.isNotEmpty
+            ? imported.items.first.contentType
+            : ContentType.podcast,
+      );
+      listsNotifier.replaceAll([
+        created.copyWith(items: imported.items),
+        ...ref.read(mediaListsProvider).where((l) => l.id != created.id),
+      ]);
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      Navigator.of(context).pop();
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Imported "${imported.name}" (${imported.items.length} tracks)',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '$e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        0,
+        20,
+        MediaQuery.viewInsetsOf(context).bottom + 24,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Import YouTube Playlist', style: text.titleLarge),
+          const SizedBox(height: 6),
+          Text(
+            'Up to 150 tracks, saved permanently as a list',
+            style: text.labelSmall,
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            enabled: !_loading,
+            style: text.bodyLarge,
+            cursorColor: scheme.primary,
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
+              hintText: 'https://youtube.com/playlist?list=PL...',
+              filled: true,
+              fillColor: scheme.surfaceContainer,
+              errorText: _error,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(18),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: FilledButton.icon(
+              onPressed: _loading ? null : _submit,
+              icon: _loading
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(LucideIcons.download, size: 18),
+              label: Text(_loading ? 'Importing…' : 'Import Playlist'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 

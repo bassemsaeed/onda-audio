@@ -221,20 +221,54 @@ class ChannelScreen extends ConsumerWidget {
                             label: const Text('Play All Audio'),
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 11,
-                          ),
-                          decoration: ShapeDecoration(
-                            color: scheme.surfaceContainer,
-                            shape: const StadiumBorder(),
-                          ),
-                          child: Text(
-                            '${value.videos.length} videos',
-                            style: text.labelMedium,
-                          ),
+                        const SizedBox(width: 8),
+                        Consumer(
+                          builder: (context, r, _) {
+                            final isFollowing = r.watch(
+                              followedChannelsProvider.select(
+                                (list) =>
+                                    list.any((ch) => ch.url == channel.url),
+                              ),
+                            );
+                            final toSave = ChannelItem(
+                              id: channel.id,
+                              url: channel.url,
+                              name: name,
+                              avatarUrl: avatarUrl,
+                              subscriberCount: subs,
+                              description: value.description,
+                              verified: verified,
+                            );
+                            return isFollowing
+                                ? FilledButton.tonalIcon(
+                                    onPressed: () {
+                                      HapticFeedback.selectionClick();
+                                      r
+                                          .read(
+                                              followedChannelsProvider.notifier)
+                                          .toggleFollow(toSave);
+                                    },
+                                    icon: const Icon(
+                                      LucideIcons.check,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Following'),
+                                  )
+                                : OutlinedButton.icon(
+                                    onPressed: () {
+                                      HapticFeedback.mediumImpact();
+                                      r
+                                          .read(
+                                              followedChannelsProvider.notifier)
+                                          .toggleFollow(toSave);
+                                    },
+                                    icon: const Icon(
+                                      LucideIcons.plus,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Follow'),
+                                  );
+                          },
                         ),
                       ],
                     ),

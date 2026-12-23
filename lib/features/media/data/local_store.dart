@@ -143,6 +143,22 @@ class OndaLocalStore {
         entries.map((h) => h.toJson()).toList(growable: false),
       );
 
+  Future<List<ChannelItem>?> loadFollowedChannels() async {
+    await ensureLoaded();
+    final raw = _cache['followedChannels'];
+    if (raw is! List<dynamic>) return null;
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(ChannelItem.fromJson)
+        .whereType<ChannelItem>()
+        .toList(growable: false);
+  }
+
+  Future<void> saveFollowedChannels(List<ChannelItem> channels) => _persist(
+        'followedChannels',
+        channels.map((ch) => ch.toJson()).toList(growable: false),
+      );
+
   Future<List<String>?> loadRecentSearches() async {
     await ensureLoaded();
     final raw = _cache['recentSearches'];

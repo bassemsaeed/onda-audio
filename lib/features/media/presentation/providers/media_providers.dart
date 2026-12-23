@@ -541,6 +541,91 @@ final watchHistoryProvider =
 );
 
 // ---------------------------------------------------------------------------
+// Locally Followed YouTube Channels (Zero Login, Persisted & Backed Up)
+// ---------------------------------------------------------------------------
+
+class FollowedChannelsNotifier extends Notifier<List<ChannelItem>> {
+  @override
+  List<ChannelItem> build() {
+    _hydrate();
+    return const [];
+  }
+
+  Future<void> _hydrate() async {
+    final saved = await ref.read(localStoreProvider).loadFollowedChannels();
+    if (!ref.mounted || saved == null) return;
+    if (state.isEmpty) {
+      state = saved;
+    } else {
+      final seen = state.map((ch) => ch.url).toSet();
+      state = [
+        ...state,
+        ...saved.where((ch) => !seen.contains(ch.url)),
+      ];
+      _save();
+    }
+  }
+
+  void _save() => ref.read(localStoreProvider).saveFollowedChannels(state);
+
+  bool isFollowing(String url) => state.any((ch) => ch.url == url);
+
+  void toggleFollow(ChannelItem channel) {
+    if (channel.url.trim().isEmpty) return;
+    if (isFollowing(channel.url)) {
+      state = state.where((ch) => ch.url != channel.url).toList(growable: false);
+    } else {
+      state = [channel, ...state];
+    }
+    _save();
+  }
+
+  void unfollow(String url) {
+    state = state.where((ch) => ch.url != url).toList(growable: false);
+    _save();
+  }
+
+  void mergeChannels(List<ChannelItem> incoming) {
+    final seen = state.map((ch) => ch.url).toSet();
+    state = [
+      ...state,
+      ...incoming.where((ch) => ch.url.isNotEmpty && seen.add(ch.url)),
+    ];
+    _save();
+  }
+
+  void clearAll() {
+    state = const [];
+    _save();
+  }
+}
+
+final followedChannelsProvider =
+    NotifierProvider<FollowedChannelsNotifier, List<ChannelItem>>(
+  FollowedChannelsNotifier.new,
+);
+
+/// Extracts a YouTube playlist ID when [raw] is a playlist URL or bare ID.
+bool isYoutubePlaylistUrl(String raw) {
+  final trimmed = raw.trim();
+  if (RegExp(r'^(PL|UU|OLAK5uy_|FL)[A-Za-z0-9_-]{8,}$').hasMatch(trimmed)) {
+    return true;
+  }
+  return RegExp(
+    r'https?://(?:www\.|m\.|music\.)?youtube\.com/.*[?&]list=[A-Za-z0-9_-]{8,}',
+    caseSensitive: false,
+  ).hasMatch(trimmed);
+}
+
+/// Returns true when [raw] looks like a YouTube video URL.
+bool isYoutubeVideoUrl(String raw) {
+  return RegExp(
+    r'https?://(?:www\.|m\.|music\.)?(?:youtube\.com/(?:watch\?.*v=|shorts/|live/)|youtu\.be/)[A-Za-z0-9_-]{11}',
+    caseSensitive: false,
+  ).hasMatch(raw.trim());
+}
+
+// ---------------------------------------------------------------------------
 // Race-Safe Live Audio Player (Real Media3 Only — Zero Silent Fake Clock)
 // ---------------------------------------------------------------------------
 
@@ -626,6 +711,9 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
       isOfflineSource: false,
       queue: effectiveQueue,
       queueIndex: effectiveIndex,
+      audioTracks: const [],
+      activeAudioTrackKey: 'orig',
+      chapters: const [],
       clearAbLoop: true,
       clearError: true,
     );
@@ -666,6 +754,7 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
         mimeType: streams.bestAudioMimeType.isNotEmpty
             ? streams.bestAudioMimeType
             : null,
+        audioTrackKey: streams.bestAudioTrackKey,
         fallbackStreams: streams.fallbackStreams,
       );
       if (seq != _playSeq || !ref.mounted) return;
@@ -678,11 +767,16 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
       }
       await bridge.setAudioSpeed(settings.defaultSpeed);
       await bridge.setEqPreset(settings.defaultEqPreset);
+      await bridge.setPreampDb(settings.preampDb);
       if (seq != _playSeq || !ref.mounted) return;
       state = state.copyWith(
         isNativeEngine: true,
         speed: settings.defaultSpeed,
         eqPreset: settings.defaultEqPreset,
+        preampDb: settings.preampDb,
+        audioTracks: streams.audioTracks,
+        activeAudioTrackKey: streams.bestAudioTrackKey,
+        chapters: streams.chapters,
         status: PlaybackStatus.buffering,
       );
     } on NativeExtractorException catch (e) {
@@ -696,6 +790,40 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
       state = state.copyWith(
         status: PlaybackStatus.error,
         errorMessage: 'Unable to open audio stream. Tap retry.',
+      );
+    }
+  }
+
+  /// Switches the live audio track (e.g., Original <-> Dubbed) seamlessly at current position.
+  Future<void> switchAudioTrack(AudioTrackOption track) async {
+    final item = state.currentItem;
+    if (item == null || state.isOfflineSource) return;
+    if (track.id == state.activeAudioTrackKey) return;
+    final seq = ++_playSeq;
+    final resumePos = state.position;
+    state = state.copyWith(
+      status: PlaybackStatus.buffering,
+      activeAudioTrackKey: track.id,
+      clearError: true,
+    );
+
+    final started = await ref.read(nativeBridgeProvider).playAudio(
+          trackId: item.id,
+          streamUrl: track.url,
+          title: item.title,
+          artist: item.channel,
+          artworkUrl: item.thumbnailUrl,
+          isLocal: false,
+          startPositionMs: resumePos.inMilliseconds,
+          mimeType: track.mimeType.isNotEmpty ? track.mimeType : null,
+          audioTrackKey: track.id,
+          fallbackStreams: track.fallbackStreams,
+        );
+    if (seq != _playSeq || !ref.mounted) return;
+    if (!started) {
+      state = state.copyWith(
+        status: PlaybackStatus.error,
+        errorMessage: 'Could not switch audio track.',
       );
     }
   }
@@ -793,6 +921,9 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
       isOfflineSource: true,
       queue: [task.item],
       queueIndex: 0,
+      audioTracks: const [],
+      activeAudioTrackKey: 'orig',
+      chapters: const [],
       clearAbLoop: true,
       clearError: true,
     );
@@ -870,6 +1001,12 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
   Future<void> setEqPreset(EqPreset preset) async {
     state = state.copyWith(eqPreset: preset);
     await ref.read(nativeBridgeProvider).setEqPreset(preset);
+  }
+
+  Future<void> setPreampDb(int db) async {
+    final safe = db.clamp(0, 9);
+    state = state.copyWith(preampDb: safe);
+    await ref.read(nativeBridgeProvider).setPreampDb(safe);
   }
 
   void toggleAbLoop() {

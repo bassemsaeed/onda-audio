@@ -37,12 +37,69 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     super.dispose();
   }
 
-  void _submit(String raw) {
+  Future<void> _submit(String raw) async {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return;
     HapticFeedback.selectionClick();
     _controller.text = trimmed;
     _focusNode.unfocus();
+
+    if (isYoutubePlaylistUrl(trimmed)) {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('Importing YouTube playlist…')),
+      );
+      try {
+        final imported =
+            await ref.read(mediaRepositoryProvider).importPlaylist(trimmed);
+        if (!mounted) return;
+        final created = ref.read(mediaListsProvider.notifier).createList(
+              name: imported.name,
+              accentType: imported.items.isNotEmpty
+                  ? imported.items.first.contentType
+                  : ContentType.podcast,
+            );
+        ref.read(mediaListsProvider.notifier).replaceAll([
+          created.copyWith(items: imported.items),
+          ...ref.read(mediaListsProvider).where((l) => l.id != created.id),
+        ]);
+        _controller.clear();
+        ref.read(activeTabProvider.notifier).setTab(2);
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Imported "${imported.name}" (${imported.items.length} tracks)',
+            ),
+          ),
+        );
+      } catch (e) {
+        if (!mounted) return;
+        messenger?.showSnackBar(
+          SnackBar(content: Text('Playlist import failed: $e')),
+        );
+      }
+      return;
+    }
+
+    if (isYoutubeVideoUrl(trimmed)) {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('Opening YouTube audio…')),
+      );
+      try {
+        final item =
+            await ref.read(mediaRepositoryProvider).fetchVideoItem(trimmed);
+        if (!mounted) return;
+        await ref.read(audioPlayerProvider.notifier).playLiveAudio(item);
+      } catch (e) {
+        if (!mounted) return;
+        messenger?.showSnackBar(
+          SnackBar(content: Text('Could not open video: $e')),
+        );
+      }
+      return;
+    }
+
     ref.read(recentSearchesProvider.notifier).add(trimmed);
     ref.read(searchQueryProvider.notifier).setQuery(trimmed);
   }

@@ -316,6 +316,46 @@ class NativeDownloadEngine(
         }.getOrNull()
     }
 
+    /**
+     * Atomically writes a `.srt` or `.txt` subtitle file next to a downloaded
+     * video/list (or inside `subtitles/` when no downloaded file path exists).
+     */
+    fun saveSubtitleFile(
+        baseFileName: String,
+        content: String,
+        extension: String,
+        category: String = "subtitles",
+        folderName: String? = null,
+        siblingMediaPath: String? = null,
+    ): String? {
+        return runCatching {
+            val safeExt = when (extension.lowercase()) {
+                "txt" -> "txt"
+                else -> "srt"
+            }
+            val targetDir = if (!siblingMediaPath.isNullOrBlank()) {
+                val mediaParent = File(siblingMediaPath).parentFile
+                if (mediaParent != null && (mediaParent.exists() || mediaParent.mkdirs()) && mediaParent.canWrite()) {
+                    mediaParent
+                } else {
+                    resolveTargetFile(category = category, fileName = "x.$safeExt", folderName = folderName).parentFile!!
+                }
+            } else {
+                resolveTargetFile(category = category, fileName = "x.$safeExt", folderName = folderName).parentFile!!
+            }
+            val rawName = if (baseFileName.endsWith(".$safeExt", ignoreCase = true)) {
+                baseFileName
+            } else {
+                "${baseFileName.substringBeforeLast('.')}.$safeExt"
+            }
+            val finalFile = File(targetDir, sanitizeFileName(rawName))
+            val tmpFile = File(targetDir, "${finalFile.name}.tmp")
+            tmpFile.writeText(content, Charsets.UTF_8)
+            finalizePartFile(tmpFile, finalFile)
+            finalFile.absolutePath
+        }.getOrNull()
+    }
+
     fun pauseDownload(downloadId: String) {
         activeJobs.remove(downloadId)?.cancel()
     }

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/onda_colors.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
+import '../../domain/media_models.dart';
 import '../../domain/subtitle_models.dart';
 import '../providers/media_providers.dart';
 import '../providers/subtitle_provider.dart';
@@ -40,6 +41,139 @@ class _TranscriptSheetState extends ConsumerState<TranscriptSheet> {
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  Future<void> _saveSubtitleFile(
+    TranscriptPayload payload,
+    String title, {
+    required String extension,
+    required bool useTranslated,
+  }) async {
+    HapticFeedback.mediumImpact();
+    final currentId = ref.read(audioPlayerProvider).currentItem?.id;
+    final matchingDownload = currentId == null
+        ? null
+        : ref
+            .read(downloadsProvider)
+            .where((t) =>
+                t.item.id == currentId &&
+                switch (t.status) {
+                  DownloadCompleted(:final localPath) => localPath.isNotEmpty,
+                  _ => false,
+                })
+            .firstOrNull;
+    final siblingPath = switch (matchingDownload?.status) {
+      DownloadCompleted(:final localPath) => localPath,
+      _ => null,
+    };
+
+    final baseStem = matchingDownload != null
+        ? matchingDownload.fileName.replaceAll(RegExp(r'\.[^.]+$'), '')
+        : title
+            .toLowerCase()
+            .replaceAll(RegExp(r'[^a-z0-9\u0600-\u06FF]+'), '_')
+            .replaceAll(RegExp(r'^_+|_+$'), '');
+    final fileName =
+        '${baseStem.isEmpty ? 'onda_transcript' : baseStem}_${payload.targetLang}.$extension';
+    final content = extension == 'txt'
+        ? _formatCuesAsTxt(payload.cues, useTranslated: useTranslated)
+        : formatCuesAsSrt(payload.cues, useTranslated: useTranslated);
+
+    final savedPath = await ref.read(nativeBridgeProvider).saveSubtitleFile(
+          baseFileName: fileName,
+          content: content,
+          extension: extension,
+          category: 'subtitles',
+          folderName: matchingDownload?.folderName,
+          siblingMediaPath: siblingPath,
+        );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          savedPath != null
+              ? (siblingPath != null
+                  ? 'Saved $fileName next to download'
+                  : 'Saved $fileName in Onda/subtitles')
+              : 'Could not save subtitle file',
+        ),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  String _formatCuesAsTxt(
+    List<SubtitleCue> cues, {
+    required bool useTranslated,
+  }) {
+    final buf = StringBuffer();
+    for (final cue in cues) {
+      final ts = OndaFormatters.duration(Duration(milliseconds: cue.startMs));
+      final body =
+          (useTranslated && cue.hasTranslation) ? cue.translatedText! : cue.text;
+      buf.writeln('[$ts] $body');
+    }
+    return buf.toString();
+  }
+
+  void _showExportOptions(TranscriptPayload payload, String title) {
+    HapticFeedback.lightImpact();
+    showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              child: Text(
+                'Save subtitles',
+                style: Theme.of(ctx).textTheme.titleLarge,
+              ),
+            ),
+            ListTile(
+              leading: const Icon(LucideIcons.fileCode),
+              title: const Text('Save .srt next to download'),
+              subtitle: const Text('Translated captions with timestamps'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _saveSubtitleFile(
+                  payload,
+                  title,
+                  extension: 'srt',
+                  useTranslated: true,
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(LucideIcons.fileText),
+              title: const Text('Save .txt notes next to download'),
+              subtitle: const Text('Clean readable transcript with timestamps'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _saveSubtitleFile(
+                  payload,
+                  title,
+                  extension: 'txt',
+                  useTranslated: true,
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(LucideIcons.folderOutput),
+              title: const Text('Export .srt to custom folder'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _exportSrt(payload, title);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _exportSrt(TranscriptPayload payload, String title) async {
@@ -262,9 +396,9 @@ class _TranscriptSheetState extends ConsumerState<TranscriptSheet> {
                 ],
                 if (transcriptAsync.value case final p? when p.cues.isNotEmpty)
                   IconButton.filledTonal(
-                    tooltip: 'Export .srt',
+                    tooltip: 'Save subtitles',
                     onPressed: () =>
-                        _exportSrt(p, itemTitle ?? 'onda_transcript'),
+                        _showExportOptions(p, itemTitle ?? 'onda_transcript'),
                     icon: const Icon(LucideIcons.download, size: 17),
                   ),
               ],

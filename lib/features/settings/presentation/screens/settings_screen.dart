@@ -420,6 +420,23 @@ class SettingsScreen extends ConsumerWidget {
                     );
                   }).toList(growable: false),
                 ),
+                const SizedBox(height: 14),
+                Text('Volume Boost (Preamp)', style: text.titleSmall),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: const [0, 3, 6, 9].map((db) {
+                    return ChoiceChip(
+                      label: Text(db == 0 ? 'Off' : '+$db dB'),
+                      selected: settings.preampDb == db,
+                      onSelected: (_) {
+                        HapticFeedback.selectionClick();
+                        notifier.setPreampDb(db);
+                      },
+                    );
+                  }).toList(growable: false),
+                ),
               ],
             ),
           ),
@@ -846,7 +863,7 @@ class SettingsScreen extends ConsumerWidget {
                   children: [
                     Text('Onda', style: text.titleMedium),
                     const Spacer(),
-                    Text('v1.5.0', style: text.labelMedium),
+                    Text('v1.6.0', style: text.labelMedium),
                   ],
                 ),
                 const SizedBox(height: 8),

@@ -93,53 +93,76 @@ class NowPlayingSheet extends ConsumerWidget {
               ),
               const SizedBox(height: 14),
 
-              // Top status & action bar
+              // Top status & action bar (overflow-proof even on 360dp phones)
               Row(
                 children: [
-                  _SourcePill(
-                    isOffline: state.isOfflineSource,
-                    isBuffering: state.isBuffering,
+                  Expanded(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _SourcePill(
+                          isOffline: state.isOfflineSource,
+                          isBuffering: state.isBuffering,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: ContentTypePill(
+                            type: item.contentType,
+                            compact: true,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(width: 8),
-                  ContentTypePill(type: item.contentType, compact: true),
-                  const Spacer(),
-                  IconButton.filledTonal(
+                  const SizedBox(width: 6),
+                  if (state.audioTracks.length > 1 && !state.isOfflineSource) ...[
+                    _CompactHeaderButton(
+                      tooltip: 'Audio Track',
+                      icon: LucideIcons.audioLines,
+                      color: scheme.primary,
+                      background: scheme.surfaceContainerHigh,
+                      onPressed: () =>
+                          _showAudioTrackPicker(context, ref, state),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  _CompactHeaderButton(
                     tooltip: 'Subtitles',
+                    icon: LucideIcons.captions,
+                    color: scheme.primary,
+                    background: scheme.surfaceContainerHigh,
                     onPressed: () => showTranscriptSheet(context),
-                    style: IconButton.styleFrom(
-                      backgroundColor: scheme.surfaceContainerHigh,
-                      foregroundColor: scheme.primary,
-                    ),
-                    icon: const Icon(LucideIcons.captions, size: 19),
                   ),
-                  const SizedBox(width: 6),
-                  IconButton.filledTonal(
+                  const SizedBox(width: 4),
+                  _CompactHeaderButton(
                     tooltip: 'Save to List',
+                    icon: LucideIcons.listPlus,
+                    color: c.inkPrimary,
+                    background: scheme.surfaceContainerHigh,
                     onPressed: () => showAddToListSheet(context, item: item),
-                    style: IconButton.styleFrom(
-                      backgroundColor: scheme.surfaceContainerHigh,
-                      foregroundColor: c.inkPrimary,
-                    ),
-                    icon: const Icon(LucideIcons.listPlus, size: 19),
                   ),
-                  const SizedBox(width: 6),
-                  IconButton.filledTonal(
+                  const SizedBox(width: 4),
+                  _CompactHeaderButton(
                     tooltip: 'Download',
+                    icon: LucideIcons.download,
+                    color: c.inkPrimary,
+                    background: scheme.surfaceContainerHigh,
                     onPressed: () =>
                         showDownloadConfigSheet(context, item: item),
-                    style: IconButton.styleFrom(
-                      backgroundColor: scheme.surfaceContainerHigh,
-                      foregroundColor: c.inkPrimary,
-                    ),
-                    icon: const Icon(LucideIcons.download, size: 18),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 2),
                   IconButton(
                     tooltip: 'Close',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 34,
+                      height: 36,
+                    ),
+                    padding: EdgeInsets.zero,
                     onPressed: () => Navigator.of(context).pop(),
                     icon: Icon(
                       LucideIcons.chevronDown,
-                      size: 22,
+                      size: 21,
                       color: c.inkSecondary,
                     ),
                   ),
@@ -205,13 +228,18 @@ class NowPlayingSheet extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
 
-              // Interactive Waveform with A-B Loop Range Highlight
+              // Interactive Waveform with A-B Loop Range Highlight & Chapter Ticks
               AcousticWaveform(
                 seed: item.accentSeed,
                 progress: state.progress,
                 bufferedProgress: state.bufferedProgress,
                 loopStartProgress: loopStartRatio,
                 loopEndProgress: loopEndRatio,
+                markerPositions: state.duration.inSeconds > 0
+                    ? state.chapters
+                        .map((ch) => ch.startSeconds / state.duration.inSeconds)
+                        .toList(growable: false)
+                    : const [],
                 isPlaying: state.isPlaying,
                 barCount: 52,
                 height: 56,
@@ -245,6 +273,49 @@ class NowPlayingSheet extends ConsumerWidget {
                             ? 'A–B ${OndaFormatters.duration(state.abLoopStart!)}–${OndaFormatters.duration(state.abLoopEnd!)}'
                             : 'A ${OndaFormatters.duration(state.abLoopStart!)} → tap B',
                         style: text.labelSmall?.copyWith(color: c.live),
+                      ),
+                    )
+                  else if (state.chapters.isNotEmpty)
+                    Flexible(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(20),
+                          onTap: () => _showChaptersSheet(context, ref, state),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 3,
+                            ),
+                            decoration: ShapeDecoration(
+                              color: scheme.surfaceContainerHigh,
+                              shape: const StadiumBorder(),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  LucideIcons.listOrdered,
+                                  size: 12,
+                                  color: scheme.primary,
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    state.currentChapterIndex >= 0
+                                        ? state.chapters[state.currentChapterIndex].title
+                                        : '${state.chapters.length} chapters',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: text.labelSmall?.copyWith(
+                                      color: c.inkPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   Text(
@@ -399,6 +470,55 @@ class NowPlayingSheet extends ConsumerWidget {
                   }).toList(growable: false),
                 ),
               ),
+              const SizedBox(height: 10),
+
+              // Compact Native Loudness / Preamp Boost (0 / +3 / +6 / +9 dB)
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: ShapeDecoration(
+                  color: scheme.surfaceContainer,
+                  shape: const StadiumBorder(),
+                ),
+                child: Row(
+                  children: const [0, 3, 6, 9].map((db) {
+                    final selected = state.preampDb == db;
+                    final label = db == 0 ? 'Boost Off' : '+$db dB';
+                    return Expanded(
+                      child: GestureDetector(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          ref
+                              .read(settingsProvider.notifier)
+                              .setPreampDb(db);
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          decoration: ShapeDecoration(
+                            color: selected
+                                ? scheme.secondaryContainer
+                                : Colors.transparent,
+                            shape: const StadiumBorder(),
+                          ),
+                          child: Center(
+                            child: Text(
+                              label,
+                              style: text.labelSmall?.copyWith(
+                                color: selected
+                                    ? scheme.onSecondaryContainer
+                                    : c.inkSecondary,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(growable: false),
+                ),
+              ),
               const SizedBox(height: 14),
 
               // 4-Tile Expressive Tool Cluster
@@ -532,12 +652,10 @@ class _SourcePill extends StatelessWidget {
     final c = context.onda;
     final color =
         isBuffering ? c.warning : (isOffline ? c.inkSecondary : c.live);
-    final label = isBuffering
-        ? 'BUFFERING'
-        : (isOffline ? 'OFFLINE' : 'BACKGROUND LIVE');
+    final label = isBuffering ? 'BUF' : (isOffline ? 'OFF' : 'LIVE');
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
       decoration: ShapeDecoration(
         color: color.withValues(alpha: 0.16),
         shape: const StadiumBorder(),
@@ -546,22 +664,183 @@ class _SourcePill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 6,
-            height: 6,
+            width: 5,
+            height: 5,
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
           Text(
             label,
+            maxLines: 1,
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: color,
-                  fontSize: 10,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.4,
                 ),
           ),
         ],
       ),
     );
   }
+}
+
+class _CompactHeaderButton extends StatelessWidget {
+  const _CompactHeaderButton({
+    required this.tooltip,
+    required this.icon,
+    required this.color,
+    required this.background,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final Color color;
+  final Color background;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton.filledTonal(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+      padding: EdgeInsets.zero,
+      style: IconButton.styleFrom(
+        backgroundColor: background,
+        foregroundColor: color,
+      ),
+      icon: Icon(icon, size: 17),
+    );
+  }
+}
+
+void _showAudioTrackPicker(
+  BuildContext context,
+  WidgetRef ref,
+  AudioPlayerState state,
+) {
+  HapticFeedback.lightImpact();
+  showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    builder: (ctx) {
+      final text = Theme.of(ctx).textTheme;
+      final scheme = Theme.of(ctx).colorScheme;
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+            child: Text('Audio Track', style: text.titleLarge),
+          ),
+          ...state.audioTracks.map((track) {
+            final selected = track.id == state.activeAudioTrackKey;
+            return ListTile(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              leading: Icon(
+                track.isOriginal
+                    ? LucideIcons.mic
+                    : LucideIcons.languages,
+                size: 19,
+                color: selected ? scheme.primary : null,
+              ),
+              title: Text(track.label),
+              subtitle: Text(
+                '${track.bitrateKbps} kbps ${track.format.toUpperCase()}',
+              ),
+              trailing: selected
+                  ? Icon(LucideIcons.check, color: scheme.primary)
+                  : null,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                ref.read(audioPlayerProvider.notifier).switchAudioTrack(track);
+                Navigator.of(ctx).pop();
+              },
+            );
+          }),
+        ],
+      );
+    },
+  );
+}
+
+void _showChaptersSheet(
+  BuildContext context,
+  WidgetRef ref,
+  AudioPlayerState state,
+) {
+  HapticFeedback.lightImpact();
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (ctx) {
+      final text = Theme.of(ctx).textTheme;
+      final scheme = Theme.of(ctx).colorScheme;
+      final activeIdx = state.currentChapterIndex;
+      return DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.55,
+        minChildSize: 0.35,
+        maxChildSize: 0.85,
+        builder: (ctx, scrollCtrl) => Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 10),
+              child: Row(
+                children: [
+                  Text('Chapters', style: text.titleLarge),
+                  const Spacer(),
+                  Text('${state.chapters.length}', style: text.labelMedium),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView.builder(
+                controller: scrollCtrl,
+                itemCount: state.chapters.length,
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+                itemBuilder: (ctx, index) {
+                  final ch = state.chapters[index];
+                  final selected = index == activeIdx;
+                  return ListTile(
+                    selected: selected,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    leading: Text(
+                      OndaFormatters.durationSeconds(ch.startSeconds),
+                      style: text.labelMedium?.copyWith(
+                        color: selected ? scheme.primary : null,
+                      ),
+                    ),
+                    title: Text(
+                      ch.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      ref
+                          .read(audioPlayerProvider.notifier)
+                          .seekTo(Duration(seconds: ch.startSeconds));
+                      Navigator.of(ctx).pop();
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _SeekButton extends StatelessWidget {

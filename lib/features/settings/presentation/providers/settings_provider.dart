@@ -35,6 +35,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
       mlKitWifiOnly: next.mlKitWifiOnly,
     );
     await bridge.setEqPreset(next.defaultEqPreset);
+    await bridge.setPreampDb(next.preampDb);
   }
 
   Future<void> _update(AppSettings next) async {
@@ -80,6 +81,12 @@ class SettingsNotifier extends Notifier<AppSettings> {
     await ref.read(audioPlayerProvider.notifier).setEqPreset(preset);
   }
 
+  Future<void> setPreampDb(int db) async {
+    final safe = db.clamp(0, 9);
+    await _update(state.copyWith(preampDb: safe));
+    await ref.read(audioPlayerProvider.notifier).setPreampDb(safe);
+  }
+
   Future<void> setAutoResume(bool value) =>
       _update(state.copyWith(autoResume: value));
 
@@ -106,7 +113,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
 
   Future<void> replaceAll(AppSettings settings) => _update(settings);
 
-  /// Serializes all Lists, Bookmarks, Recent Searches & Settings to JSON.
+  /// Serializes all Lists, Bookmarks, History, Followed Channels, Recent Searches & Settings to JSON.
   String buildBackupJson() {
     final payload = <String, dynamic>{
       'app': 'onda',
@@ -125,12 +132,16 @@ class SettingsNotifier extends Notifier<AppSettings> {
           .read(watchHistoryProvider)
           .map((h) => h.toJson())
           .toList(growable: false),
+      'followedChannels': ref
+          .read(followedChannelsProvider)
+          .map((ch) => ch.toJson())
+          .toList(growable: false),
       'recentSearches': ref.read(recentSearchesProvider),
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
   }
 
-  /// Restores Lists, Bookmarks, History, Recent Searches & Settings from a JSON backup.
+  /// Restores Lists, Bookmarks, History, Followed Channels, Recent Searches & Settings from a JSON backup.
   /// Returns the count of imported lists.
   Future<int> restoreFromBackupJson(String rawJson) async {
     final decoded = jsonDecode(rawJson);
@@ -168,6 +179,16 @@ class SettingsNotifier extends Notifier<AppSettings> {
       ref.read(watchHistoryProvider.notifier).mergeHistory(parsedHistory);
     }
 
+    final rawChannels = decoded['followedChannels'];
+    if (rawChannels is List<dynamic>) {
+      final parsedChannels = rawChannels
+          .whereType<Map<String, dynamic>>()
+          .map(ChannelItem.fromJson)
+          .whereType<ChannelItem>()
+          .toList(growable: false);
+      ref.read(followedChannelsProvider.notifier).mergeChannels(parsedChannels);
+    }
+
     final rawRecent = decoded['recentSearches'];
     if (rawRecent is List<dynamic>) {
       final terms = rawRecent.whereType<String>().toList(growable: false);
@@ -187,6 +208,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
     ref.read(mediaListsProvider.notifier).replaceAll(const []);
     ref.read(bookmarksProvider.notifier).replaceAll(const []);
     ref.read(watchHistoryProvider.notifier).clearAll();
+    ref.read(followedChannelsProvider.notifier).clearAll();
     ref.read(recentSearchesProvider.notifier).clearAll();
     state = const AppSettings();
     await _syncNative(state);

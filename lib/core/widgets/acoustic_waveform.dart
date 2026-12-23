@@ -15,6 +15,7 @@ class AcousticWaveform extends StatefulWidget {
     this.bufferedProgress = 0.0,
     this.loopStartProgress,
     this.loopEndProgress,
+    this.markerPositions = const [],
     this.isPlaying = false,
     this.barCount = 44,
     this.height = 48,
@@ -26,6 +27,7 @@ class AcousticWaveform extends StatefulWidget {
   final double bufferedProgress;
   final double? loopStartProgress;
   final double? loopEndProgress;
+  final List<double> markerPositions;
   final bool isPlaying;
   final int barCount;
   final double height;
@@ -102,6 +104,7 @@ class _AcousticWaveformState extends State<AcousticWaveform>
                     bufferedProgress: widget.bufferedProgress,
                     loopStart: widget.loopStartProgress,
                     loopEnd: widget.loopEndProgress,
+                    markerPositions: widget.markerPositions,
                     phase: _controller.value * 2 * math.pi,
                     isPlaying: widget.isPlaying,
                     barCount: widget.barCount,
@@ -146,6 +149,7 @@ class _WaveformPainter extends CustomPainter {
     required this.bufferedProgress,
     required this.loopStart,
     required this.loopEnd,
+    required this.markerPositions,
     required this.phase,
     required this.isPlaying,
     required this.barCount,
@@ -160,6 +164,7 @@ class _WaveformPainter extends CustomPainter {
   final double bufferedProgress;
   final double? loopStart;
   final double? loopEnd;
+  final List<double> markerPositions;
   final double phase;
   final bool isPlaying;
   final int barCount;
@@ -226,6 +231,22 @@ class _WaveformPainter extends CustomPainter {
       canvas.drawRRect(rect, paint);
     }
 
+    // Subtle chapter boundary ticks along bottom edge
+    if (markerPositions.isNotEmpty) {
+      final markerPaint = Paint()
+        ..color = Colors.white.withValues(alpha: 0.65)
+        ..strokeWidth = 1.6;
+      for (final ratio in markerPositions) {
+        if (ratio <= 0.01 || ratio >= 0.99) continue;
+        final x = ratio.clamp(0.0, 1.0) * size.width;
+        canvas.drawLine(
+          Offset(x, size.height - 9),
+          Offset(x, size.height),
+          markerPaint,
+        );
+      }
+    }
+
     // Playhead indicator bar
     final playheadX = (progress.clamp(0.0, 1.0) * size.width)
         .clamp(2.0, size.width - 2.0);
@@ -248,6 +269,7 @@ class _WaveformPainter extends CustomPainter {
         oldDelegate.bufferedProgress != bufferedProgress ||
         oldDelegate.loopStart != loopStart ||
         oldDelegate.loopEnd != loopEnd ||
+        oldDelegate.markerPositions != markerPositions ||
         oldDelegate.phase != phase ||
         oldDelegate.isPlaying != isPlaying ||
         oldDelegate.seed != seed;

@@ -58,6 +58,7 @@ class NativeAudioEngine(
     private var currentArtist: String = ""
     private var currentArtworkUrl: String? = null
     private var isLocalSource: Boolean = false
+    private var currentAudioTrackKey: String = "orig"
     private var candidateQueue: List<StreamCandidate> = emptyList()
     private var candidateIndex: Int = 0
     private var lastObservedBufferedMs: Long = -1L
@@ -65,6 +66,7 @@ class NativeAudioEngine(
 
     private var pendingCommand: ((MediaController) -> Unit)? = null
     private var pendingEqPreset: String? = null
+    private var pendingPreampDb: Int? = null
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -170,6 +172,10 @@ class NativeAudioEngine(
                         sendEqCommand(mediaController, preset)
                         pendingEqPreset = null
                     }
+                    pendingPreampDb?.let { db ->
+                        sendPreampCommand(mediaController, db)
+                        pendingPreampDb = null
+                    }
                     pendingCommand?.invoke(mediaController)
                     pendingCommand = null
                     emitState()
@@ -189,6 +195,7 @@ class NativeAudioEngine(
         startPositionMs: Long = 0L,
         mimeType: String? = null,
         fallbackStreams: List<Map<String, String>> = emptyList(),
+        audioTrackKey: String? = null,
     ) {
         if (released) return
         val seq = playSequence.incrementAndGet()
@@ -199,6 +206,11 @@ class NativeAudioEngine(
             currentArtist = artist
             currentArtworkUrl = artworkUrl
             isLocalSource = isLocal
+            currentAudioTrackKey = audioTrackKey
+                ?.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                ?.take(32)
+                ?.ifEmpty { "orig" }
+                ?: "orig"
 
             val queue = mutableListOf<StreamCandidate>()
             if (streamUrl.isNotBlank()) {
@@ -255,13 +267,13 @@ class NativeAudioEngine(
         if (!resolvedMime.isNullOrBlank()) {
             itemBuilder.setMimeType(resolvedMime)
         }
-        // Cache key based on stable videoId (only for progressive streams; never adaptive manifests).
+        // Cache key includes audioTrackKey so switching Original <-> Dubbed never replays stale cached bytes!
         if (!isLocalSource &&
             !currentTrackId.isNullOrBlank() &&
             resolvedMime != MimeTypes.APPLICATION_M3U8 &&
             resolvedMime != MimeTypes.APPLICATION_MPD
         ) {
-            itemBuilder.setCustomCacheKey("onda_${currentTrackId}_${candidateIndex}")
+            itemBuilder.setCustomCacheKey("onda_${currentTrackId}_${currentAudioTrackKey}_${candidateIndex}")
         }
 
         val mediaItem = itemBuilder.build()
@@ -356,12 +368,35 @@ class NativeAudioEngine(
         }
     }
 
+    fun setPreampDb(db: Int) {
+        val safeDb = db.coerceIn(0, 9)
+        mainHandler.post {
+            if (released) return@post
+            val existing = controller
+            if (existing != null) {
+                sendPreampCommand(existing, safeDb)
+            } else {
+                pendingPreampDb = safeDb
+            }
+        }
+    }
+
     private fun sendEqCommand(player: MediaController, preset: String) {
         val args = Bundle().apply {
             putString(OndaPlaybackService.ARG_EQ_PRESET, preset)
         }
         player.sendCustomCommand(
             SessionCommand(OndaPlaybackService.CMD_SET_EQ_PRESET, Bundle.EMPTY),
+            args,
+        )
+    }
+
+    private fun sendPreampCommand(player: MediaController, db: Int) {
+        val args = Bundle().apply {
+            putInt(OndaPlaybackService.ARG_PREAMP_DB, db.coerceIn(0, 9))
+        }
+        player.sendCustomCommand(
+            SessionCommand(OndaPlaybackService.CMD_SET_PREAMP, Bundle.EMPTY),
             args,
         )
     }
@@ -385,6 +420,7 @@ class NativeAudioEngine(
         mainHandler.removeCallbacksAndMessages(null)
         pendingCommand = null
         pendingEqPreset = null
+        pendingPreampDb = null
         eventSink = null
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }

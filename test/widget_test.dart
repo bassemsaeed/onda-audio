@@ -61,6 +61,7 @@ class _FakeLocalStore extends OndaLocalStore {
   final List<MediaList>? initialLists;
   List<MediaList>? savedLists;
   List<HistoryEntry>? savedHistory;
+  List<ChannelItem>? savedFollowedChannels;
   AppSettings? savedSettings;
   bool cleared = false;
 
@@ -81,6 +82,13 @@ class _FakeLocalStore extends OndaLocalStore {
   @override
   Future<void> saveHistory(List<HistoryEntry> entries) async {
     savedHistory = entries;
+  }
+  @override
+  Future<List<ChannelItem>?> loadFollowedChannels() async =>
+      savedFollowedChannels;
+  @override
+  Future<void> saveFollowedChannels(List<ChannelItem> channels) async {
+    savedFollowedChannels = channels;
   }
   @override
   Future<List<String>?> loadRecentSearches() async => null;
@@ -177,6 +185,8 @@ class _FakeNativeBridge extends NativeChannelBridge {
   }
 
   String? lastMimeType;
+  String? lastAudioTrackKey;
+  int lastPreampDb = 0;
   List<FallbackStream> lastFallbacks = const [];
 
   @override
@@ -189,9 +199,11 @@ class _FakeNativeBridge extends NativeChannelBridge {
     String? artworkUrl,
     int startPositionMs = 0,
     String? mimeType,
+    String? audioTrackKey,
     List<FallbackStream> fallbackStreams = const [],
   }) async {
     lastMimeType = mimeType;
+    lastAudioTrackKey = audioTrackKey;
     lastFallbacks = fallbackStreams;
     return true;
   }
@@ -202,6 +214,36 @@ class _FakeNativeBridge extends NativeChannelBridge {
   Future<bool> resumeAudio() async => true;
   @override
   Future<bool> setEqPreset(EqPreset preset) async => true;
+  @override
+  Future<bool> setPreampDb(int db) async {
+    lastPreampDb = db;
+    return true;
+  }
+  @override
+  Future<MediaItem> fetchVideoItem(String videoUrlOrId) async =>
+      _fixtureItems.first;
+  @override
+  Future<ImportedPlaylist> importPlaylist(String urlOrId) async =>
+      ImportedPlaylist(
+        name: 'Imported Course',
+        url: urlOrId,
+        uploaderName: '3Blue1Brown',
+        items: _fixtureItems,
+      );
+  @override
+  Future<String?> saveSubtitleFile({
+    required String baseFileName,
+    required String content,
+    required String extension,
+    String category = 'subtitles',
+    String? folderName,
+    String? siblingMediaPath,
+  }) async =>
+      '/data/onda/$baseFileName';
+  @override
+  Future<String?> getPendingSharedUrl() async => null;
+  @override
+  Stream<String> incomingSharedUrls() => const Stream.empty();
   @override
   Future<String?> startDownload({
     required String downloadId,
@@ -879,6 +921,123 @@ void main() {
       expect(container.read(mediaListsProvider).single.name, 'Study Mix');
     });
   });
+
+  group('v1.6.0 Original Audio, Compact Bar, Chapters, Follow & Share', () {
+    test('FollowedChannelsNotifier toggles, persists, and round-trips backup',
+        () async {
+      final source = _makeContainer();
+      addTearDown(source.dispose);
+
+      source.read(followedChannelsProvider.notifier).toggleFollow(_fixtureChannel);
+      expect(source.read(followedChannelsProvider).length, 1);
+
+      final backupJson =
+          source.read(settingsProvider.notifier).buildBackupJson();
+
+      final target = _makeContainer();
+      addTearDown(target.dispose);
+      await target
+          .read(settingsProvider.notifier)
+          .restoreFromBackupJson(backupJson);
+      expect(target.read(followedChannelsProvider).single.name, '3Blue1Brown');
+
+      target.read(followedChannelsProvider.notifier).toggleFollow(_fixtureChannel);
+      expect(target.read(followedChannelsProvider), isEmpty);
+    });
+
+    test('AppSettings clamps preampDb safely between 0 and 9 dB', () {
+      expect(AppSettings.fromJson(const {'preampDb': 25}).preampDb, 9);
+      expect(AppSettings.fromJson(const {'preampDb': -4}).preampDb, 0);
+      expect(AppSettings.fromJson(const {'preampDb': 6}).preampDb, 6);
+    });
+
+    test('URL helpers distinguish YouTube playlists vs videos accurately', () {
+      expect(
+        isYoutubePlaylistUrl('https://www.youtube.com/playlist?list=PL1234567890'),
+        isTrue,
+      );
+      expect(
+        isYoutubePlaylistUrl('PL1234567890abcdef'),
+        isTrue,
+      );
+      expect(
+        isYoutubeVideoUrl('https://youtu.be/kCc8FmEb1nY?t=30'),
+        isTrue,
+      );
+      expect(
+        isYoutubeVideoUrl('https://example.com/watch?v=kCc8FmEb1nY'),
+        isFalse,
+      );
+    });
+
+    test('forwards original audioTrackKey, loads chapters, and switches track seamlessly',
+        () async {
+      final fakeBridge = _MultiTrackFakeBridge();
+      final container = ProviderContainer(
+        overrides: [
+          localStoreProvider.overrideWithValue(_FakeLocalStore()),
+          nativeBridgeProvider.overrideWithValue(fakeBridge),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final notifier = container.read(audioPlayerProvider.notifier);
+      await notifier.playLiveAudio(_fixtureItems.first);
+
+      final st = container.read(audioPlayerProvider);
+      expect(fakeBridge.lastAudioTrackKey, 'en_orig');
+      expect(st.activeAudioTrackKey, 'en_orig');
+      expect(st.chapters.length, 2);
+      expect(st.currentChapterIndex, 0);
+
+      await notifier.switchAudioTrack(st.audioTracks.last);
+      expect(fakeBridge.lastAudioTrackKey, 'ar_dub');
+      expect(container.read(audioPlayerProvider).activeAudioTrackKey, 'ar_dub');
+    });
+  });
+}
+
+class _MultiTrackFakeBridge extends _FakeNativeBridge {
+  @override
+  Future<ResolvedMediaStreams> resolveStreams(String videoId) async {
+    return const ResolvedMediaStreams(
+      videoId: 'kCc8FmEb1nY',
+      bestAudioUrl: 'https://example.com/en_orig.m4a',
+      bestAudioMimeType: 'audio/mp4',
+      bestAudioTrackKey: 'en_orig',
+      isNativeResolved: true,
+      audioOptions: [],
+      videoOptions: [],
+      audioTracks: [
+        AudioTrackOption(
+          id: 'en_orig',
+          label: 'English (Original)',
+          language: 'en',
+          isOriginal: true,
+          trackType: 'original',
+          url: 'https://example.com/en_orig.m4a',
+          mimeType: 'audio/mp4',
+          bitrateKbps: 128,
+          format: 'm4a',
+        ),
+        AudioTrackOption(
+          id: 'ar_dub',
+          label: 'العربية (Dubbed)',
+          language: 'ar',
+          isOriginal: false,
+          trackType: 'dubbed',
+          url: 'https://example.com/ar_dub.m4a',
+          mimeType: 'audio/mp4',
+          bitrateKbps: 128,
+          format: 'm4a',
+        ),
+      ],
+      chapters: [
+        MediaChapter(title: 'Intro', startSeconds: 0),
+        MediaChapter(title: 'Main Topic', startSeconds: 300),
+      ],
+    );
+  }
 }
 
 class _DelayedFakeLocalStore extends _FakeLocalStore {

@@ -102,6 +102,30 @@ class ChannelItem {
       verified: (map['verified'] as bool?) ?? false,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'url': url,
+        'name': name,
+        'avatarUrl': avatarUrl,
+        'subscriberCount': subscriberCount,
+        'description': description,
+        'verified': verified,
+      };
+
+  static ChannelItem? fromJson(Map<String, dynamic> json) {
+    final url = (json['url'] as String?) ?? '';
+    if (url.isEmpty) return null;
+    return ChannelItem(
+      id: (json['id'] as String?) ?? url,
+      url: url,
+      name: (json['name'] as String?) ?? 'Channel',
+      avatarUrl: (json['avatarUrl'] as String?) ?? '',
+      subscriberCount: (json['subscriberCount'] as num?)?.toInt() ?? -1,
+      description: (json['description'] as String?) ?? '',
+      verified: (json['verified'] as bool?) ?? false,
+    );
+  }
 }
 
 /// Full channel header + videos returned by native `ChannelInfo` + `ChannelTabInfo`.
@@ -465,6 +489,64 @@ class FallbackStream {
   final String mimeType;
 }
 
+/// A YouTube chapter marker extracted from streamSegments or description timestamps.
+@immutable
+class MediaChapter {
+  const MediaChapter({required this.title, required this.startSeconds});
+
+  final String title;
+  final int startSeconds;
+
+  factory MediaChapter.fromNativeMap(Map<Object?, Object?> map) => MediaChapter(
+        title: (map['title'] as String?) ?? 'Chapter',
+        startSeconds: (map['startSeconds'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// Selectable audio track group (e.g., Original English vs Dubbed Arabic).
+@immutable
+class AudioTrackOption {
+  const AudioTrackOption({
+    required this.id,
+    required this.label,
+    required this.language,
+    required this.isOriginal,
+    required this.trackType,
+    required this.url,
+    required this.mimeType,
+    required this.bitrateKbps,
+    required this.format,
+    this.fallbackStreams = const [],
+  });
+
+  final String id;
+  final String label;
+  final String language;
+  final bool isOriginal;
+  final String trackType;
+  final String url;
+  final String mimeType;
+  final int bitrateKbps;
+  final String format;
+  final List<FallbackStream> fallbackStreams;
+}
+
+/// Imported YouTube playlist returned by native `PlaylistInfo`.
+@immutable
+class ImportedPlaylist {
+  const ImportedPlaylist({
+    required this.name,
+    required this.url,
+    required this.uploaderName,
+    required this.items,
+  });
+
+  final String name;
+  final String url;
+  final String uploaderName;
+  final List<MediaItem> items;
+}
+
 @immutable
 class ResolvedMediaStreams {
   const ResolvedMediaStreams({
@@ -473,16 +555,22 @@ class ResolvedMediaStreams {
     required this.audioOptions,
     required this.videoOptions,
     this.bestAudioMimeType = '',
+    this.bestAudioTrackKey = 'orig',
     this.fallbackStreams = const [],
+    this.audioTracks = const [],
+    this.chapters = const [],
     this.isNativeResolved = false,
   });
 
   final String videoId;
   final String bestAudioUrl;
   final String bestAudioMimeType;
+  final String bestAudioTrackKey;
   final List<FallbackStream> fallbackStreams;
   final List<StreamOption> audioOptions;
+  final List<AudioTrackOption> audioTracks;
   final List<StreamOption> videoOptions;
+  final List<MediaChapter> chapters;
   final bool isNativeResolved;
 }
 
@@ -633,7 +721,8 @@ class DownloadTask {
 
 enum PlaybackStatus { idle, buffering, playing, paused, completed, error }
 
-/// Live audio player state with Up Next queue, EQ preset, A-B loop, and sleep timer.
+/// Live audio player state with Up Next queue, EQ preset, preamp boost,
+/// chapters, multi-language audio tracks, A-B loop, and sleep timer.
 @immutable
 class AudioPlayerState {
   const AudioPlayerState({
@@ -644,6 +733,7 @@ class AudioPlayerState {
     this.duration = Duration.zero,
     this.speed = 1.0,
     this.eqPreset = EqPreset.flat,
+    this.preampDb = 0,
     this.isOfflineSource = false,
     this.isNativeEngine = false,
     this.queue = const [],
@@ -652,6 +742,9 @@ class AudioPlayerState {
     this.sleepAtEndOfTrack = false,
     this.abLoopStart,
     this.abLoopEnd,
+    this.audioTracks = const [],
+    this.activeAudioTrackKey = 'orig',
+    this.chapters = const [],
     this.errorMessage,
   });
 
@@ -662,6 +755,7 @@ class AudioPlayerState {
   final Duration duration;
   final double speed;
   final EqPreset eqPreset;
+  final int preampDb;
   final bool isOfflineSource;
   final bool isNativeEngine;
   final List<MediaItem> queue;
@@ -670,6 +764,9 @@ class AudioPlayerState {
   final bool sleepAtEndOfTrack;
   final Duration? abLoopStart;
   final Duration? abLoopEnd;
+  final List<AudioTrackOption> audioTracks;
+  final String activeAudioTrackKey;
+  final List<MediaChapter> chapters;
   final String? errorMessage;
 
   bool get hasTrack => currentItem != null;
@@ -678,6 +775,20 @@ class AudioPlayerState {
   bool get hasNext => queueIndex >= 0 && queueIndex < queue.length - 1;
   bool get hasPrevious => queueIndex > 0;
   bool get isAbLoopActive => abLoopStart != null && abLoopEnd != null;
+
+  int get currentChapterIndex {
+    if (chapters.isEmpty) return -1;
+    final sec = position.inSeconds;
+    var idx = -1;
+    for (var i = 0; i < chapters.length; i++) {
+      if (chapters[i].startSeconds <= sec) {
+        idx = i;
+      } else {
+        break;
+      }
+    }
+    return idx;
+  }
 
   double get progress {
     if (duration.inMilliseconds <= 0) return 0.0;
@@ -697,6 +808,7 @@ class AudioPlayerState {
     Duration? duration,
     double? speed,
     EqPreset? eqPreset,
+    int? preampDb,
     bool? isOfflineSource,
     bool? isNativeEngine,
     List<MediaItem>? queue,
@@ -707,6 +819,9 @@ class AudioPlayerState {
     Duration? abLoopStart,
     Duration? abLoopEnd,
     bool clearAbLoop = false,
+    List<AudioTrackOption>? audioTracks,
+    String? activeAudioTrackKey,
+    List<MediaChapter>? chapters,
     String? errorMessage,
     bool clearError = false,
   }) {
@@ -718,6 +833,7 @@ class AudioPlayerState {
       duration: duration ?? this.duration,
       speed: speed ?? this.speed,
       eqPreset: eqPreset ?? this.eqPreset,
+      preampDb: preampDb ?? this.preampDb,
       isOfflineSource: isOfflineSource ?? this.isOfflineSource,
       isNativeEngine: isNativeEngine ?? this.isNativeEngine,
       queue: queue ?? this.queue,
@@ -728,6 +844,9 @@ class AudioPlayerState {
       sleepAtEndOfTrack: sleepAtEndOfTrack ?? this.sleepAtEndOfTrack,
       abLoopStart: clearAbLoop ? null : (abLoopStart ?? this.abLoopStart),
       abLoopEnd: clearAbLoop ? null : (abLoopEnd ?? this.abLoopEnd),
+      audioTracks: audioTracks ?? this.audioTracks,
+      activeAudioTrackKey: activeAudioTrackKey ?? this.activeAudioTrackKey,
+      chapters: chapters ?? this.chapters,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
   }

@@ -40,6 +40,8 @@ class MainActivity : FlutterActivity() {
     private var pendingExportResult: SafeResult? = null
     private var pendingImportResult: SafeResult? = null
     private var pendingFolderResult: SafeResult? = null
+    private var pendingSharedUrl: String? = null
+    private var intentEventSink: EventChannel.EventSink? = null
 
     private lateinit var youtubeEngine: YoutubeExtractorEngine
     private lateinit var audioEngine: NativeAudioEngine
@@ -51,6 +53,38 @@ class MainActivity : FlutterActivity() {
         OndaDataSaverConfig.hydrate(this)
         enableHighRefreshRate()
         requestNotificationPermissionIfNeeded()
+        captureIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureIncomingIntent(intent)
+    }
+
+    private fun captureIncomingIntent(incoming: Intent?) {
+        if (incoming == null) return
+        val raw = when (incoming.action) {
+            Intent.ACTION_SEND -> incoming.getStringExtra(Intent.EXTRA_TEXT)
+            Intent.ACTION_VIEW -> incoming.dataString
+            else -> null
+        } ?: return
+
+        val url = extractAllowedYoutubeUrl(raw) ?: return
+        val sink = intentEventSink
+        if (sink != null) {
+            sink.success(url)
+        } else {
+            pendingSharedUrl = url
+        }
+    }
+
+    private fun extractAllowedYoutubeUrl(text: String): String? {
+        val regex = Regex(
+            "https?://(?:www\\.|m\\.|music\\.)?(?:youtube\\.com|youtu\\.be)/[^\\s<>\"']+",
+            RegexOption.IGNORE_CASE,
+        )
+        return regex.find(text)?.value?.trimEnd('.', ',', ';', ')', ']')
     }
 
     private fun enableHighRefreshRate() {
@@ -265,12 +299,40 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "fetchVideoItem" -> {
+                    val videoId = call.argument<String>("videoId") ?: ""
+                    bridgeScope.launch {
+                        try {
+                            val item = youtubeEngine.fetchVideoItem(videoId)
+                            reply.success(item)
+                        } catch (_: CancellationException) {
+                            reply.success(null)
+                        } catch (e: Exception) {
+                            reply.error("YOUTUBE_VIDEO_ERROR", e.message)
+                        }
+                    }
+                }
+
+                "importPlaylist" -> {
+                    val url = call.argument<String>("url") ?: ""
+                    bridgeScope.launch {
+                        try {
+                            val data = youtubeEngine.importPlaylist(url)
+                            reply.success(data)
+                        } catch (_: CancellationException) {
+                            reply.success(null)
+                        } catch (e: Exception) {
+                            reply.error("YOUTUBE_PLAYLIST_ERROR", e.message)
+                        }
+                    }
+                }
+
                 "engineInfo" -> {
                     reply.success(
                         mapOf(
-                            "extractor" to "NewPipeExtractor v0.27.2 + TTL Cache",
-                            "player" to "Media3 1.11.2 (Opus/SimpleCache/EQ)",
-                            "downloader" to "OkHttp 4.12 (Shared Pool) + ML Kit 17.0.3",
+                            "extractor" to "NewPipeExtractor v0.27.2 (Original Audio + Chapters)",
+                            "player" to "Media3 1.11.2 (SimpleCache/EQ/Preamp)",
+                            "downloader" to "OkHttp 4.12 + ML Kit 17.0.3",
                         ),
                     )
                 }
@@ -291,6 +353,7 @@ class MainActivity : FlutterActivity() {
                     val isLocal = call.argument<Boolean>("isLocal") ?: false
                     val startPositionMs = (call.argument<Number>("startPositionMs") ?: 0L).toLong()
                     val mimeType = call.argument<String>("mimeType")
+                    val audioTrackKey = call.argument<String>("audioTrackKey")
                     val rawFallbacks = call.argument<List<Map<String, String>>>("fallbackStreams")
                         ?: emptyList()
                     audioEngine.playStream(
@@ -303,6 +366,7 @@ class MainActivity : FlutterActivity() {
                         startPositionMs = startPositionMs,
                         mimeType = mimeType,
                         fallbackStreams = rawFallbacks,
+                        audioTrackKey = audioTrackKey,
                     )
                     result.success(true)
                 }
@@ -332,6 +396,12 @@ class MainActivity : FlutterActivity() {
                 "setEqPreset" -> {
                     val preset = call.argument<String>("preset") ?: "flat"
                     audioEngine.setEqPreset(preset)
+                    result.success(true)
+                }
+
+                "setPreampDb" -> {
+                    val db = call.argument<Int>("preampDb") ?: 0
+                    audioEngine.setPreampDb(db)
                     result.success(true)
                 }
 
@@ -369,6 +439,25 @@ class MainActivity : FlutterActivity() {
                     val folderName = call.argument<String>("folderName") ?: "playlist"
                     val entries = call.argument<List<Map<String, String>>>("entries") ?: emptyList()
                     result.success(downloadEngine.writePlaylistManifest(folderName, entries))
+                }
+
+                "saveSubtitleFile" -> {
+                    val baseFileName = call.argument<String>("baseFileName") ?: "subtitles"
+                    val content = call.argument<String>("content") ?: ""
+                    val extension = call.argument<String>("extension") ?: "srt"
+                    val category = call.argument<String>("category") ?: "subtitles"
+                    val folderName = call.argument<String>("folderName")
+                    val siblingMediaPath = call.argument<String>("siblingMediaPath")
+                    result.success(
+                        downloadEngine.saveSubtitleFile(
+                            baseFileName = baseFileName,
+                            content = content,
+                            extension = extension,
+                            category = category,
+                            folderName = folderName,
+                            siblingMediaPath = siblingMediaPath,
+                        ),
+                    )
                 }
 
                 "pause" -> {
@@ -577,6 +666,35 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        // 6. Incoming Share Sheet / YouTube Link intents channel
+        MethodChannel(messenger, CHANNEL_INTENTS).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getPendingUrl" -> {
+                    val url = pendingSharedUrl
+                    pendingSharedUrl = null
+                    result.success(url)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        EventChannel(messenger, CHANNEL_INTENT_EVENTS).setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    intentEventSink = events
+                    val url = pendingSharedUrl
+                    if (url != null && events != null) {
+                        pendingSharedUrl = null
+                        events.success(url)
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    intentEventSink = null
+                }
+            },
+        )
     }
 
     override fun onDestroy() {
@@ -585,6 +703,7 @@ class MainActivity : FlutterActivity() {
         pendingExportResult = null
         pendingImportResult = null
         pendingFolderResult = null
+        intentEventSink = null
         if (::audioEngine.isInitialized) audioEngine.release()
         if (::downloadEngine.isInitialized) downloadEngine.release()
         super.onDestroy()
@@ -603,5 +722,7 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL_DOWNLOAD_EVENTS = "com.onda.app/download_events"
         private const val CHANNEL_STORAGE = "com.onda.app/storage"
         private const val CHANNEL_SUBTITLES = "com.onda.app/subtitles"
+        private const val CHANNEL_INTENTS = "com.onda.app/intents"
+        private const val CHANNEL_INTENT_EVENTS = "com.onda.app/intent_events"
     }
 }

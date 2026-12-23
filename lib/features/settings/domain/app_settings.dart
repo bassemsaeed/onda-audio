@@ -85,6 +85,7 @@ class AppSettings {
     this.defaultVideoQuality = VideoQualityPref.p720,
     this.defaultSpeed = 1.0,
     this.defaultEqPreset = EqPreset.flat,
+    this.preampDb = 0,
     this.autoResume = true,
     this.autoPlayNext = true,
     this.dataSaverEnabled = true,
@@ -105,6 +106,7 @@ class AppSettings {
   final VideoQualityPref defaultVideoQuality;
   final double defaultSpeed;
   final EqPreset defaultEqPreset;
+  final int preampDb;
   final bool autoResume;
   final bool autoPlayNext;
   final bool dataSaverEnabled;
@@ -126,6 +128,7 @@ class AppSettings {
     VideoQualityPref? defaultVideoQuality,
     double? defaultSpeed,
     EqPreset? defaultEqPreset,
+    int? preampDb,
     bool? autoResume,
     bool? autoPlayNext,
     bool? dataSaverEnabled,
@@ -149,6 +152,7 @@ class AppSettings {
       defaultVideoQuality: defaultVideoQuality ?? this.defaultVideoQuality,
       defaultSpeed: defaultSpeed ?? this.defaultSpeed,
       defaultEqPreset: defaultEqPreset ?? this.defaultEqPreset,
+      preampDb: preampDb ?? this.preampDb,
       autoResume: autoResume ?? this.autoResume,
       autoPlayNext: autoPlayNext ?? this.autoPlayNext,
       dataSaverEnabled: dataSaverEnabled ?? this.dataSaverEnabled,
@@ -171,6 +175,7 @@ class AppSettings {
         'defaultVideoQuality': defaultVideoQuality.name,
         'defaultSpeed': defaultSpeed,
         'defaultEqPreset': defaultEqPreset.name,
+        'preampDb': preampDb,
         'autoResume': autoResume,
         'autoPlayNext': autoPlayNext,
         'dataSaverEnabled': dataSaverEnabled,
@@ -208,6 +213,7 @@ class AppSettings {
       defaultSpeed: ((json['defaultSpeed'] as num?)?.toDouble() ?? 1.0)
           .clamp(0.75, 2.0),
       defaultEqPreset: eq,
+      preampDb: ((json['preampDb'] as num?)?.toInt() ?? 0).clamp(0, 9),
       autoResume: (json['autoResume'] as bool?) ?? true,
       autoPlayNext: (json['autoPlayNext'] as bool?) ?? true,
       dataSaverEnabled: (json['dataSaverEnabled'] as bool?) ?? true,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -11,13 +13,100 @@ import 'listen_screen.dart';
 import 'search_screen.dart';
 import 'vault_screen.dart';
 
-/// Root Material 3 Expressive shell with a crisp, solid docked bottom chrome:
-/// zero translucent bleed, zero bloated double-SafeArea padding.
-class ShellScreen extends ConsumerWidget {
+/// Root Material 3 Expressive shell with a crisp, solid docked bottom chrome
+/// and Share Sheet ("Open with Onda") YouTube URL handler.
+class ShellScreen extends ConsumerStatefulWidget {
   const ShellScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ShellScreen> createState() => _ShellScreenState();
+}
+
+class _ShellScreenState extends ConsumerState<ShellScreen> {
+  StreamSubscription<String>? _intentSub;
+
+  @override
+  void initState() {
+    super.initState();
+    final bridge = ref.read(nativeBridgeProvider);
+    _intentSub = bridge.incomingSharedUrls().listen(
+          _handleIncomingUrl,
+          onError: (Object _, StackTrace _) {},
+        );
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final initial = await bridge.getPendingSharedUrl();
+      if (initial != null && initial.isNotEmpty) {
+        await _handleIncomingUrl(initial);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _intentSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _handleIncomingUrl(String url) async {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final repo = ref.read(mediaRepositoryProvider);
+
+    if (isYoutubePlaylistUrl(url)) {
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('Importing shared playlist…')),
+      );
+      try {
+        final imported = await repo.importPlaylist(url);
+        if (!mounted) return;
+        final created = ref.read(mediaListsProvider.notifier).createList(
+              name: imported.name,
+              accentType: imported.items.isNotEmpty
+                  ? imported.items.first.contentType
+                  : ContentType.podcast,
+            );
+        ref.read(mediaListsProvider.notifier).replaceAll([
+          created.copyWith(items: imported.items),
+          ...ref
+              .read(mediaListsProvider)
+              .where((l) => l.id != created.id),
+        ]);
+        ref.read(activeTabProvider.notifier).setTab(2);
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Imported "${imported.name}" (${imported.items.length} tracks)',
+            ),
+          ),
+        );
+      } catch (e) {
+        if (!mounted) return;
+        messenger?.showSnackBar(
+          SnackBar(content: Text('Playlist import failed: $e')),
+        );
+      }
+      return;
+    }
+
+    if (isYoutubeVideoUrl(url)) {
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('Opening shared audio…')),
+      );
+      try {
+        final item = await repo.fetchVideoItem(url);
+        if (!mounted) return;
+        await ref.read(audioPlayerProvider.notifier).playLiveAudio(item);
+      } catch (e) {
+        if (!mounted) return;
+        messenger?.showSnackBar(
+          SnackBar(content: Text('Could not open link: $e')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final activeTab = ref.watch(activeTabProvider);
     final activeDownloads = ref.watch(
       downloadsProvider.select(
