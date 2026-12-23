@@ -508,6 +508,11 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
     final repo = ref.read(mediaRepositoryProvider);
     final bridge = ref.read(nativeBridgeProvider);
 
+    // Stop previous track audio immediately so old audio never plays over loading new track.
+    if (state.isNativeEngine) {
+      unawaited(bridge.pauseAudio());
+    }
+
     try {
       final streams = await repo.resolveStreams(item);
       if (seq != _playSeq || !ref.mounted) return;
@@ -528,6 +533,10 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
         artworkUrl: item.thumbnailUrl,
         isLocal: false,
         startPositionMs: savedPos.inMilliseconds,
+        mimeType: streams.bestAudioMimeType.isNotEmpty
+            ? streams.bestAudioMimeType
+            : null,
+        fallbackStreams: streams.fallbackStreams,
       );
       if (seq != _playSeq || !ref.mounted) return;
       if (!started) {

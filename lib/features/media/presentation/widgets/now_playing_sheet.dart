@@ -682,7 +682,9 @@ class _LiveCaptionStrip extends ConsumerWidget {
     final displayLine = line ??
         (transcriptAsync.isLoading
             ? 'Loading captions…'
-            : 'Tap for live translated transcript');
+            : (transcriptAsync.hasError
+                ? 'Captions unavailable · Tap to retry'
+                : (payload?.message ?? 'Tap for live translated transcript')));
     final rtl = line != null && isRtlText(line);
 
     return Material(

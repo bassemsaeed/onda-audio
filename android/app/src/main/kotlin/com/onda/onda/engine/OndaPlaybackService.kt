@@ -15,6 +15,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -24,10 +25,12 @@ import com.google.common.util.concurrent.ListenableFuture
 
 /**
  * Foreground MediaSessionService powered by AndroidX Media3 1.11.2.
- * Uses:
- * - Shared [OndaHttpClient.mediaClient] connection pool (fewer TLS handshakes)
- * - Bounded LRU [OndaStreamCache] (0 bytes on replay, seek-back & A–B loops)
- * - Metered-aware [DefaultLoadControl] (stops over-buffering skipped tracks on cellular)
+ *
+ * Performance & reliability stack:
+ * - Shared [OndaHttpClient.mediaClient] pool (tight 10s/15s timeouts)
+ * - [YoutubeChunkingDataSource] (2 MB byte-range chunks defeat CDN throttling on long videos)
+ * - Safe [OndaStreamCache] LRU disk cache (0 bytes on replay/seek-back, bypassed for HLS/DASH)
+ * - Fast-start [DefaultLoadControl] (600 ms startup buffer + 15 s back-buffer for instant rewinds)
  */
 class OndaPlaybackService : MediaSessionService() {
 
@@ -85,9 +88,12 @@ class OndaPlaybackService : MediaSessionService() {
 
         val httpFactory = OkHttpDataSource.Factory(OndaHttpClient.mediaClient)
             .setUserAgent(OndaHttpClient.USER_AGENT)
-        val rawDataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
-        val cachedDataSourceFactory =
-            OndaStreamCache.wrapDataSourceFactory(this, rawDataSourceFactory)
+        val chunkedHttpFactory = YoutubeChunkingDataSource.Factory(httpFactory)
+        val cachedHttpFactory = OndaStreamCache.wrapDataSourceFactory(this, chunkedHttpFactory)
+        val dataSourceFactory = DefaultDataSource.Factory(this, cachedHttpFactory)
+
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
 
         val isMetered = runCatching {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -98,14 +104,16 @@ class OndaPlaybackService : MediaSessionService() {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 /* minBufferMs = */ if (saveData) 10_000 else 15_000,
-                /* maxBufferMs = */ if (saveData) 22_000 else 50_000,
-                /* bufferForPlaybackMs = */ 1_200,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_500,
+                /* maxBufferMs = */ if (saveData) 25_000 else 50_000,
+                /* bufferForPlaybackMs = */ 600,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_500,
             )
+            .setBackBuffer(/* backBufferDurationMs = */ 15_000, /* retainBackBufferFromKeyframe = */ true)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
         val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(cachedDataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory))
             .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()

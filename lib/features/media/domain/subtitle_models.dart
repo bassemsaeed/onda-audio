@@ -106,6 +106,7 @@ class TranscriptPayload {
         'mlkit_offline' => 'ML Kit Offline',
         'youtube_tlang' => 'YT Auto-Translate',
         'ai_gemini' => 'AI Polished',
+        'original_needs_pack' => 'Original CC',
         'original' => 'Original CC',
         _ => 'No Captions',
       };

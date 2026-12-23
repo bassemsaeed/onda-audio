@@ -846,7 +846,7 @@ class SettingsScreen extends ConsumerWidget {
                   children: [
                     Text('Onda', style: text.titleMedium),
                     const Spacer(),
-                    Text('v1.4.0', style: text.labelMedium),
+                    Text('v1.4.1', style: text.labelMedium),
                   ],
                 ),
                 const SizedBox(height: 8),

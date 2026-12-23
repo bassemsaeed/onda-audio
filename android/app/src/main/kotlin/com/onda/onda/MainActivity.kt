@@ -290,6 +290,9 @@ class MainActivity : FlutterActivity() {
                     val artworkUrl = call.argument<String>("artworkUrl")
                     val isLocal = call.argument<Boolean>("isLocal") ?: false
                     val startPositionMs = (call.argument<Number>("startPositionMs") ?: 0L).toLong()
+                    val mimeType = call.argument<String>("mimeType")
+                    val rawFallbacks = call.argument<List<Map<String, String>>>("fallbackStreams")
+                        ?: emptyList()
                     audioEngine.playStream(
                         trackId = trackId,
                         streamUrl = streamUrl,
@@ -298,6 +301,8 @@ class MainActivity : FlutterActivity() {
                         artworkUrl = artworkUrl,
                         isLocal = isLocal,
                         startPositionMs = startPositionMs,
+                        mimeType = mimeType,
+                        fallbackStreams = rawFallbacks,
                     )
                     result.success(true)
                 }

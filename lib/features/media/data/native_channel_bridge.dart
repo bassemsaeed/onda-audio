@@ -184,6 +184,18 @@ class NativeChannelBridge {
           .toList(growable: false);
 
       final bestAudio = (raw['bestAudioUrl'] as String?) ?? '';
+      final bestMime = (raw['bestAudioMimeType'] as String?) ?? '';
+      final fallbacks = (raw['fallbackStreams'] as List<dynamic>? ?? const [])
+          .whereType<Map<Object?, Object?>>()
+          .map(
+            (m) => FallbackStream(
+              url: (m['url'] as String?) ?? '',
+              mimeType: (m['mimeType'] as String?) ?? '',
+            ),
+          )
+          .where((f) => f.url.isNotEmpty)
+          .toList(growable: false);
+
       if (bestAudio.isEmpty && audioList.isEmpty && videoList.isEmpty) {
         throw const NativeExtractorException(
           'No playable audio stream returned for this video.',
@@ -193,6 +205,8 @@ class NativeChannelBridge {
       return ResolvedMediaStreams(
         videoId: videoId,
         bestAudioUrl: bestAudio,
+        bestAudioMimeType: bestMime,
+        fallbackStreams: fallbacks,
         audioOptions: audioList,
         videoOptions: videoList,
         isNativeResolved: true,
@@ -216,6 +230,8 @@ class NativeChannelBridge {
     String artist = '',
     String? artworkUrl,
     int startPositionMs = 0,
+    String? mimeType,
+    List<FallbackStream> fallbackStreams = const [],
   }) async {
     try {
       final ok = await _playerChannel.invokeMethod<bool>(
@@ -228,6 +244,10 @@ class NativeChannelBridge {
           'artworkUrl': artworkUrl,
           'isLocal': isLocal,
           'startPositionMs': startPositionMs,
+          'mimeType': mimeType,
+          'fallbackStreams': fallbackStreams
+              .map((f) => <String, String>{'url': f.url, 'mimeType': f.mimeType})
+              .toList(growable: false),
         },
       );
       return ok ?? false;

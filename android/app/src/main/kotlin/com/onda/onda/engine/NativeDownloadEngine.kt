@@ -32,7 +32,7 @@ class NativeDownloadEngine(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val knownTotals = ConcurrentHashMap<String, Long>()
-    private val client = OndaHttpClient.mediaClient
+    private val client = OndaHttpClient.downloadClient
 
     @Volatile
     private var released = false

@@ -38,22 +38,22 @@ jobs:
         run: |
           cd build/app/outputs/flutter-apk
           ls -lh
-          cp app-arm64-v8a-release.apk onda-v1.4.0-arm64-v8a.apk
-          cp app-armeabi-v7a-release.apk onda-v1.4.0-armeabi-v7a.apk
-          cp app-x86_64-release.apk onda-v1.4.0-x86_64.apk
+          cp app-arm64-v8a-release.apk onda-v1.4.1-arm64-v8a.apk
+          cp app-armeabi-v7a-release.apk onda-v1.4.1-armeabi-v7a.apk
+          cp app-x86_64-release.apk onda-v1.4.1-x86_64.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.4.0 >/dev/null 2>&1; then
-            gh release upload v1.4.0 \
-              build/app/outputs/flutter-apk/onda-v1.4.0-*.apk \
+          if gh release view v1.4.1 >/dev/null 2>&1; then
+            gh release upload v1.4.1 \
+              build/app/outputs/flutter-apk/onda-v1.4.1-*.apk \
               --clobber
           else
-            gh release create v1.4.0 \
-              build/app/outputs/flutter-apk/onda-v1.4.0-*.apk \
-              --title "Onda v1.4.0 — Arabic RTL Subtitles, ML Kit & Data Saver" \
-              --notes "Added zero-server, zero-cost Subtitles & Live Synced Transcript powered by NewPipeExtractor captions, auto-caption dedup/sentence merger, YouTube tlang fast-try, Google ML Kit On-Device Translation 17.0.3 (50+ languages including Arabic, ~30 MB dynamic packs, offline forever), and optional BYOK Gemini 3.5 Flash-Lite polish (key encrypted in Android Keystore). Added Apple Music-style bilingual RTL TranscriptSheet with tap-to-seek, in-transcript search, pin-moment bookmarking, SRT export, and live caption strip in Now Playing. Added Zero-Tradeoff Data Saver: Opus-first content-aware audio selection (~50% less data for voice), bounded LRU Media3 SimpleCache (0 bytes on replay/seek/A-B loop), metered-aware cellular buffering, size-matched thumbnails, shared OkHttpClient connection pool, and 4h StreamInfo TTL cache." \
+            gh release create v1.4.1 \
+              build/app/outputs/flutter-apk/onda-v1.4.1-*.apk \
+              --title "Onda v1.4.1 — Instant Buffering, Fallbacks & Fixed Subtitles" \
+              --notes "Major stability & speed fixes: Added YoutubeChunkingDataSource (2 MB HTTP Range chunks to defeat googlevideo.com throttling on long videos), atomic setMediaItem(item, startPositionMs) before prepare(), explicit MIME types & stable trackId cache keys, safe SimpleCache eviction (never releases underneath ExoPlayer), HLS/DASH cache bypass, M4A-first for long videos (>15 min) with hardware AAC + fast sidx seeking, automatic multi-stream fallback queue (M4A -> Opus -> HLS -> DASH), 12s buffering stall watchdog, and in-flight StreamInfo request coalescing (so Playback & Subtitles share 1 YouTube request). Fixed Subtitles completely: added full TTML parser (<p begin/end/dur>), tries exact signed URL first before fmt=json3/vtt, eliminated the infinite ML Kit requireWifi() hang, stopped permanently caching failed translations, and surfaced real status messages in Now Playing & TranscriptSheet." \
               --latest
           fi

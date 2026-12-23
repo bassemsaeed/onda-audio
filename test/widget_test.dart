@@ -160,6 +160,9 @@ class _FakeNativeBridge extends NativeChannelBridge {
     );
   }
 
+  String? lastMimeType;
+  List<FallbackStream> lastFallbacks = const [];
+
   @override
   Future<bool> playAudio({
     required String trackId,
@@ -169,8 +172,13 @@ class _FakeNativeBridge extends NativeChannelBridge {
     String artist = '',
     String? artworkUrl,
     int startPositionMs = 0,
-  }) async =>
-      true;
+    String? mimeType,
+    List<FallbackStream> fallbackStreams = const [],
+  }) async {
+    lastMimeType = mimeType;
+    lastFallbacks = fallbackStreams;
+    return true;
+  }
 
   @override
   Future<bool> pauseAudio() async => true;
@@ -597,5 +605,91 @@ void main() {
       expect(restored.autoFetchSubtitles, isFalse);
       expect(restored.mlKitWifiOnly, isFalse);
     });
+
+    test('playLiveAudio forwards mimeType and fallbackStreams to native engine',
+        () async {
+      final fakeBridge = _FakeNativeBridgeWithFallbacks();
+      final container = ProviderContainer(
+        overrides: [
+          localStoreProvider.overrideWithValue(_FakeLocalStore()),
+          nativeBridgeProvider.overrideWithValue(fakeBridge),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container
+          .read(audioPlayerProvider.notifier)
+          .playLiveAudio(_fixtureItems.first);
+
+      expect(fakeBridge.lastMimeType, 'audio/mp4');
+      expect(fakeBridge.lastFallbacks.length, 2);
+      expect(fakeBridge.lastFallbacks.first.mimeType, 'audio/webm');
+      expect(fakeBridge.lastFallbacks.last.mimeType, 'application/x-mpegURL');
+    });
+
+    test('playLiveAudio pauses previous track immediately when switching tracks',
+        () async {
+      final fakeBridge = _FakeNativeBridgeWithFallbacks();
+      final container = ProviderContainer(
+        overrides: [
+          localStoreProvider.overrideWithValue(_FakeLocalStore()),
+          nativeBridgeProvider.overrideWithValue(fakeBridge),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final notifier = container.read(audioPlayerProvider.notifier);
+      await notifier.playLiveAudio(_fixtureItems[0]);
+      final pausesBefore = fakeBridge.pauseCount;
+
+      await notifier.playLiveAudio(_fixtureItems[1]);
+      expect(fakeBridge.pauseCount, greaterThan(pausesBefore));
+    });
+
+    test('original_needs_pack engine label maps cleanly to Original CC', () {
+      const p = TranscriptPayload(
+        videoId: 'abc12345678',
+        sourceLang: 'en',
+        targetLang: 'ar',
+        engineUsed: 'original_needs_pack',
+        availableLangs: [],
+        cues: [],
+        message: 'Download Arabic pack',
+      );
+      expect(p.engineBadgeLabel, 'Original CC');
+      expect(p.message, 'Download Arabic pack');
+    });
   });
+}
+
+class _FakeNativeBridgeWithFallbacks extends _FakeNativeBridge {
+  int pauseCount = 0;
+
+  @override
+  Future<bool> pauseAudio() async {
+    pauseCount++;
+    return true;
+  }
+
+  @override
+  Future<ResolvedMediaStreams> resolveStreams(String videoId) async {
+    return ResolvedMediaStreams(
+      videoId: videoId,
+      bestAudioUrl: 'https://example.com/audio.m4a',
+      bestAudioMimeType: 'audio/mp4',
+      fallbackStreams: const [
+        FallbackStream(
+          url: 'https://example.com/audio.webm',
+          mimeType: 'audio/webm',
+        ),
+        FallbackStream(
+          url: 'https://example.com/live.m3u8',
+          mimeType: 'application/x-mpegURL',
+        ),
+      ],
+      isNativeResolved: true,
+      audioOptions: const [],
+      videoOptions: const [],
+    );
+  }
 }

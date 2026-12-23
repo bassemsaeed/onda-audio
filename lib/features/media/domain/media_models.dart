@@ -412,17 +412,28 @@ class StreamOption {
 
 /// Direct playable & downloadable streams resolved for a YouTube video.
 @immutable
+class FallbackStream {
+  const FallbackStream({required this.url, this.mimeType = ''});
+  final String url;
+  final String mimeType;
+}
+
+@immutable
 class ResolvedMediaStreams {
   const ResolvedMediaStreams({
     required this.videoId,
     required this.bestAudioUrl,
     required this.audioOptions,
     required this.videoOptions,
+    this.bestAudioMimeType = '',
+    this.fallbackStreams = const [],
     this.isNativeResolved = false,
   });
 
   final String videoId;
   final String bestAudioUrl;
+  final String bestAudioMimeType;
+  final List<FallbackStream> fallbackStreams;
   final List<StreamOption> audioOptions;
   final List<StreamOption> videoOptions;
   final bool isNativeResolved;
