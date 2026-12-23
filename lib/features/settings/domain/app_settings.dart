@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../media/domain/media_models.dart';
+import '../../media/domain/subtitle_models.dart';
 
 enum OndaAccent {
   coral,
@@ -86,6 +87,12 @@ class AppSettings {
     this.defaultEqPreset = EqPreset.flat,
     this.autoResume = true,
     this.autoPlayNext = true,
+    this.dataSaverEnabled = true,
+    this.streamCacheMb = 250,
+    this.subtitleTargetLang = 'ar',
+    this.subtitleDisplayMode = SubtitleDisplayMode.bilingual,
+    this.autoFetchSubtitles = true,
+    this.mlKitWifiOnly = true,
   });
 
   final ThemeMode themeMode;
@@ -100,6 +107,12 @@ class AppSettings {
   final EqPreset defaultEqPreset;
   final bool autoResume;
   final bool autoPlayNext;
+  final bool dataSaverEnabled;
+  final int streamCacheMb;
+  final String subtitleTargetLang;
+  final SubtitleDisplayMode subtitleDisplayMode;
+  final bool autoFetchSubtitles;
+  final bool mlKitWifiOnly;
 
   AppSettings copyWith({
     ThemeMode? themeMode,
@@ -115,6 +128,12 @@ class AppSettings {
     EqPreset? defaultEqPreset,
     bool? autoResume,
     bool? autoPlayNext,
+    bool? dataSaverEnabled,
+    int? streamCacheMb,
+    String? subtitleTargetLang,
+    SubtitleDisplayMode? subtitleDisplayMode,
+    bool? autoFetchSubtitles,
+    bool? mlKitWifiOnly,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -132,6 +151,12 @@ class AppSettings {
       defaultEqPreset: defaultEqPreset ?? this.defaultEqPreset,
       autoResume: autoResume ?? this.autoResume,
       autoPlayNext: autoPlayNext ?? this.autoPlayNext,
+      dataSaverEnabled: dataSaverEnabled ?? this.dataSaverEnabled,
+      streamCacheMb: streamCacheMb ?? this.streamCacheMb,
+      subtitleTargetLang: subtitleTargetLang ?? this.subtitleTargetLang,
+      subtitleDisplayMode: subtitleDisplayMode ?? this.subtitleDisplayMode,
+      autoFetchSubtitles: autoFetchSubtitles ?? this.autoFetchSubtitles,
+      mlKitWifiOnly: mlKitWifiOnly ?? this.mlKitWifiOnly,
     );
   }
 
@@ -148,6 +173,12 @@ class AppSettings {
         'defaultEqPreset': defaultEqPreset.name,
         'autoResume': autoResume,
         'autoPlayNext': autoPlayNext,
+        'dataSaverEnabled': dataSaverEnabled,
+        'streamCacheMb': streamCacheMb,
+        'subtitleTargetLang': subtitleTargetLang,
+        'subtitleDisplayMode': subtitleDisplayMode.name,
+        'autoFetchSubtitles': autoFetchSubtitles,
+        'mlKitWifiOnly': mlKitWifiOnly,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -179,6 +210,15 @@ class AppSettings {
       defaultEqPreset: eq,
       autoResume: (json['autoResume'] as bool?) ?? true,
       autoPlayNext: (json['autoPlayNext'] as bool?) ?? true,
+      dataSaverEnabled: (json['dataSaverEnabled'] as bool?) ?? true,
+      streamCacheMb: ((json['streamCacheMb'] as num?)?.toInt() ?? 250)
+          .clamp(50, 2048),
+      subtitleTargetLang: (json['subtitleTargetLang'] as String?) ?? 'ar',
+      subtitleDisplayMode: SubtitleDisplayMode.fromKey(
+        json['subtitleDisplayMode'] as String?,
+      ),
+      autoFetchSubtitles: (json['autoFetchSubtitles'] as bool?) ?? true,
+      mlKitWifiOnly: (json['mlKitWifiOnly'] as bool?) ?? true,
     );
   }
 }
@@ -188,18 +228,21 @@ class StorageTelemetry {
   const StorageTelemetry({
     required this.downloadPath,
     required this.cacheBytes,
+    this.streamCacheBytes = 0,
     required this.downloadsBytes,
     required this.freeBytes,
   });
 
   final String downloadPath;
   final int cacheBytes;
+  final int streamCacheBytes;
   final int downloadsBytes;
   final int freeBytes;
 
   static const empty = StorageTelemetry(
     downloadPath: 'Downloads/Onda',
     cacheBytes: 0,
+    streamCacheBytes: 0,
     downloadsBytes: 0,
     freeBytes: 0,
   );

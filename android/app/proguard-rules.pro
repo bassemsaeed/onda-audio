@@ -40,5 +40,11 @@
 -dontwarn okhttp3.**
 -dontwarn okio.**
 
+# ML Kit On-Device Translation
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**
+-dontwarn com.google.firebase.**
+
 # Flutter optional Play Core deferred components (not used)
 -dontwarn com.google.android.play.core.**

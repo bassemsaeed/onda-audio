@@ -12,6 +12,10 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.onda.onda.engine.NativeAudioEngine
 import com.onda.onda.engine.NativeDownloadEngine
+import com.onda.onda.engine.OndaDataSaverConfig
+import com.onda.onda.engine.OndaStreamCache
+import com.onda.onda.engine.SecureKeyStore
+import com.onda.onda.engine.SubtitleEngine
 import com.onda.onda.engine.YoutubeExtractorEngine
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -40,9 +44,11 @@ class MainActivity : FlutterActivity() {
     private lateinit var youtubeEngine: YoutubeExtractorEngine
     private lateinit var audioEngine: NativeAudioEngine
     private lateinit var downloadEngine: NativeDownloadEngine
+    private lateinit var subtitleEngine: SubtitleEngine
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OndaDataSaverConfig.hydrate(this)
         enableHighRefreshRate()
         requestNotificationPermissionIfNeeded()
     }
@@ -178,6 +184,7 @@ class MainActivity : FlutterActivity() {
         youtubeEngine = YoutubeExtractorEngine()
         audioEngine = NativeAudioEngine(this)
         downloadEngine = NativeDownloadEngine(this)
+        subtitleEngine = SubtitleEngine(this, youtubeEngine)
 
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
@@ -261,9 +268,9 @@ class MainActivity : FlutterActivity() {
                 "engineInfo" -> {
                     reply.success(
                         mapOf(
-                            "extractor" to "NewPipeExtractor v0.27.2 + Rhino JS",
-                            "player" to "Media3 1.11.2 (HLS/DASH/OkHttp/EQ)",
-                            "downloader" to "OkHttp 4.12 + Coroutines (Range Resume)",
+                            "extractor" to "NewPipeExtractor v0.27.2 + TTL Cache",
+                            "player" to "Media3 1.11.2 (Opus/SimpleCache/EQ)",
+                            "downloader" to "OkHttp 4.12 (Shared Pool) + ML Kit 17.0.3",
                         ),
                     )
                 }
@@ -379,6 +386,18 @@ class MainActivity : FlutterActivity() {
                     result.success(downloadEngine.clearTempCache())
                 }
 
+                "clearStreamCache" -> {
+                    result.success(OndaStreamCache.clear(this))
+                }
+
+                "configureDataSaver" -> {
+                    val dataSaver = call.argument<Boolean>("dataSaverEnabled") ?: true
+                    val cacheMb = call.argument<Int>("streamCacheMb") ?: 250
+                    val wifiOnly = call.argument<Boolean>("mlKitWifiOnly") ?: true
+                    OndaDataSaverConfig.update(this, dataSaver, cacheMb, wifiOnly)
+                    result.success(true)
+                }
+
                 "presetPaths" -> {
                     val appExternal = File(getExternalFilesDir(null) ?: filesDir, "Onda")
                     val downloads = File(
@@ -455,6 +474,96 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        // 5. Native Subtitles, ML Kit On-Device Translation & Optional Keystore AI Polish
+        MethodChannel(messenger, CHANNEL_SUBTITLES).setMethodCallHandler { call, result ->
+            val reply = safeReply(result)
+            when (call.method) {
+                "fetchTranscript" -> {
+                    val videoId = call.argument<String>("videoId") ?: ""
+                    val targetLang = call.argument<String>("targetLang") ?: "ar"
+                    val sourceLang = call.argument<String>("sourceLang")
+                    val forceRefresh = call.argument<Boolean>("forceRefresh") ?: false
+                    bridgeScope.launch {
+                        try {
+                            val payload = subtitleEngine.fetchTranscript(
+                                videoIdOrUrl = videoId,
+                                targetLang = targetLang,
+                                preferredSourceLang = sourceLang,
+                                forceRefresh = forceRefresh,
+                            )
+                            reply.success(payload)
+                        } catch (_: CancellationException) {
+                            reply.success(null)
+                        } catch (e: Exception) {
+                            reply.error("SUBTITLE_ERROR", e.message)
+                        }
+                    }
+                }
+
+                "polishTranscript" -> {
+                    val videoId = call.argument<String>("videoId") ?: ""
+                    val targetLang = call.argument<String>("targetLang") ?: "ar"
+                    bridgeScope.launch {
+                        try {
+                            val payload = subtitleEngine.polishWithAi(
+                                videoIdOrUrl = videoId,
+                                targetLang = targetLang,
+                            )
+                            reply.success(payload)
+                        } catch (_: CancellationException) {
+                            reply.success(null)
+                        } catch (e: Exception) {
+                            reply.error("AI_POLISH_ERROR", e.message)
+                        }
+                    }
+                }
+
+                "listModels" -> {
+                    bridgeScope.launch {
+                        reply.success(subtitleEngine.getDownloadedModelTags())
+                    }
+                }
+
+                "downloadModel" -> {
+                    val langCode = call.argument<String>("langCode") ?: "ar"
+                    bridgeScope.launch {
+                        try {
+                            reply.success(subtitleEngine.downloadModel(langCode))
+                        } catch (e: Exception) {
+                            reply.error("MODEL_DOWNLOAD_ERROR", e.message)
+                        }
+                    }
+                }
+
+                "deleteModel" -> {
+                    val langCode = call.argument<String>("langCode") ?: "ar"
+                    bridgeScope.launch {
+                        try {
+                            reply.success(subtitleEngine.deleteModel(langCode))
+                        } catch (e: Exception) {
+                            reply.error("MODEL_DELETE_ERROR", e.message)
+                        }
+                    }
+                }
+
+                "saveAiKey" -> {
+                    val apiKey = call.argument<String>("apiKey") ?: ""
+                    reply.success(SecureKeyStore.saveApiKey(this, apiKey))
+                }
+
+                "hasAiKey" -> {
+                    reply.success(SecureKeyStore.hasApiKey(this))
+                }
+
+                "clearAiKey" -> {
+                    SecureKeyStore.clearApiKey(this)
+                    reply.success(true)
+                }
+
+                else -> result.notImplemented()
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -480,5 +589,6 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL_DOWNLOADER = "com.onda.app/downloader"
         private const val CHANNEL_DOWNLOAD_EVENTS = "com.onda.app/download_events"
         private const val CHANNEL_STORAGE = "com.onda.app/storage"
+        private const val CHANNEL_SUBTITLES = "com.onda.app/subtitles"
     }
 }

@@ -7,11 +7,10 @@ import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 /**
- * Custom NewPipeExtractor [Downloader] mirroring official TeamNewPipe
- * `DownloaderImpl.java` headers, timeouts, and redirect semantics.
+ * Custom NewPipeExtractor [Downloader] backed by the shared [OndaHttpClient] pool
+ * to minimize TLS handshakes and memory overhead.
  */
 class OndaOkHttpDownloader private constructor(
     private val client: OkHttpClient,
@@ -57,23 +56,15 @@ class OndaOkHttpDownloader private constructor(
     }
 
     companion object {
-        const val USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0"
+        const val USER_AGENT = OndaHttpClient.USER_AGENT
 
         @Volatile
         private var instance: OndaOkHttpDownloader? = null
 
         fun getInstance(): OndaOkHttpDownloader {
             return instance ?: synchronized(this) {
-                instance ?: OndaOkHttpDownloader(
-                    OkHttpClient.Builder()
-                        .connectTimeout(15, TimeUnit.SECONDS)
-                        .readTimeout(30, TimeUnit.SECONDS)
-                        .writeTimeout(30, TimeUnit.SECONDS)
-                        .followRedirects(true)
-                        .followSslRedirects(true)
-                        .build(),
-                ).also { instance = it }
+                instance ?: OndaOkHttpDownloader(OndaHttpClient.base)
+                    .also { instance = it }
             }
         }
     }

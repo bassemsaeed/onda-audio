@@ -9,11 +9,15 @@ import '../../../../core/widgets/acoustic_waveform.dart';
 import '../../../../core/widgets/content_type_pill.dart';
 import '../../../../core/widgets/expressive_widgets.dart';
 import '../../../../core/widgets/media_artwork.dart';
+import '../../../settings/presentation/providers/settings_provider.dart';
 import '../../domain/media_models.dart';
+import '../../domain/subtitle_models.dart';
 import '../providers/media_providers.dart';
+import '../providers/subtitle_provider.dart';
 import 'add_to_list_sheet.dart';
 import 'download_config_sheet.dart';
 import 'queue_sheet.dart';
+import 'transcript_sheet.dart';
 
 Future<void> showNowPlayingSheet(BuildContext context) {
   HapticFeedback.lightImpact();
@@ -100,6 +104,16 @@ class NowPlayingSheet extends ConsumerWidget {
                   ContentTypePill(type: item.contentType, compact: true),
                   const Spacer(),
                   IconButton.filledTonal(
+                    tooltip: 'Subtitles',
+                    onPressed: () => showTranscriptSheet(context),
+                    style: IconButton.styleFrom(
+                      backgroundColor: scheme.surfaceContainerHigh,
+                      foregroundColor: scheme.primary,
+                    ),
+                    icon: const Icon(LucideIcons.captions, size: 19),
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton.filledTonal(
                     tooltip: 'Save to List',
                     onPressed: () => showAddToListSheet(context, item: item),
                     style: IconButton.styleFrom(
@@ -182,7 +196,14 @@ class NowPlayingSheet extends ConsumerWidget {
                   ],
                 ),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 12),
+
+              // Compact Live Caption Strip (tap for full bilingual RTL transcript)
+              _LiveCaptionStrip(
+                positionMs: state.position.inMilliseconds,
+                onTap: () => showTranscriptSheet(context),
+              ),
+              const SizedBox(height: 12),
 
               // Interactive Waveform with A-B Loop Range Highlight
               AcousticWaveform(
@@ -618,6 +639,112 @@ class _UtilityTile extends StatelessWidget {
                       fontSize: 11,
                     ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LiveCaptionStrip extends ConsumerWidget {
+  const _LiveCaptionStrip({
+    required this.positionMs,
+    required this.onTap,
+  });
+
+  final int positionMs;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
+    final transcriptAsync = ref.watch(activeTranscriptProvider);
+    final mode = ref.watch(settingsProvider.select((s) => s.subtitleDisplayMode));
+
+    final payload = transcriptAsync.value;
+    String? line;
+    String? subLine;
+    if (payload != null && payload.cues.isNotEmpty) {
+      final idx = payload.findActiveCueIndex(positionMs);
+      if (idx >= 0) {
+        final cue = payload.cues[idx];
+        final useTranslated =
+            mode != SubtitleDisplayMode.originalOnly && cue.hasTranslation;
+        line = useTranslated ? cue.translatedText! : cue.text;
+        if (mode == SubtitleDisplayMode.bilingual && cue.hasTranslation) {
+          subLine = cue.text;
+        }
+      }
+    }
+
+    final displayLine = line ??
+        (transcriptAsync.isLoading
+            ? 'Loading captions…'
+            : 'Tap for live translated transcript');
+    final rtl = line != null && isRtlText(line);
+
+    return Material(
+      color: scheme.surfaceContainerLow.withValues(alpha: 0.72),
+      borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              Icon(
+                LucideIcons.captions,
+                size: 16,
+                color: line != null ? scheme.primary : c.inkMuted,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Directionality(
+                      textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+                      child: Text(
+                        displayLine,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: rtl ? TextAlign.right : TextAlign.left,
+                        style: TextStyle(
+                          fontSize: line != null ? 13.5 : 12.5,
+                          height: rtl ? 1.55 : 1.32,
+                          letterSpacing: rtl ? 0 : 0,
+                          fontWeight:
+                              line != null ? FontWeight.w600 : FontWeight.w500,
+                          color: line != null ? c.inkPrimary : c.inkMuted,
+                          fontFamilyFallback: const [
+                            'Noto Sans Arabic',
+                            'Roboto',
+                            'sans-serif',
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (subLine != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subLine,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: c.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(LucideIcons.chevronRight, size: 16, color: c.inkMuted),
             ],
           ),
         ),

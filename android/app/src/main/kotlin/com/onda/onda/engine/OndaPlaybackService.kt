@@ -1,7 +1,9 @@
 package com.onda.onda.engine
 
+import android.content.Context
 import android.content.Intent
 import android.media.audiofx.LoudnessEnhancer
+import android.net.ConnectivityManager
 import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -19,14 +21,13 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 
 /**
  * Foreground MediaSessionService powered by AndroidX Media3 1.11.2.
- * Supports Progressive (M4A/Opus/MP4), HLS, and DASH streams with an OkHttp
- * interceptor that attaches YouTube Origin/Referer/User-Agent headers to
- * `googlevideo.com` CDN requests so audio plays reliably in release APKs.
+ * Uses:
+ * - Shared [OndaHttpClient.mediaClient] connection pool (fewer TLS handshakes)
+ * - Bounded LRU [OndaStreamCache] (0 bytes on replay, seek-back & A–B loops)
+ * - Metered-aware [DefaultLoadControl] (stops over-buffering skipped tracks on cellular)
  */
 class OndaPlaybackService : MediaSessionService() {
 
@@ -34,7 +35,6 @@ class OndaPlaybackService : MediaSessionService() {
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var currentPreset: String = "flat"
     private var currentAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
-    private var okHttpClient: OkHttpClient? = null
 
     private val analyticsListener = object : AnalyticsListener {
         @OptIn(UnstableApi::class)
@@ -81,42 +81,31 @@ class OndaPlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        OndaDataSaverConfig.hydrate(this)
 
-        val client = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .addInterceptor { chain ->
-                val original = chain.request()
-                val host = original.url.host
-                val builder = original.newBuilder()
-                if (host.contains("googlevideo.com") || host.contains("youtube.com")) {
-                    builder
-                        .header("User-Agent", OndaOkHttpDownloader.USER_AGENT)
-                        .header("Origin", "https://www.youtube.com")
-                        .header("Referer", "https://www.youtube.com/")
-                }
-                chain.proceed(builder.build())
-            }
-            .build()
-        okHttpClient = client
+        val httpFactory = OkHttpDataSource.Factory(OndaHttpClient.mediaClient)
+            .setUserAgent(OndaHttpClient.USER_AGENT)
+        val rawDataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+        val cachedDataSourceFactory =
+            OndaStreamCache.wrapDataSourceFactory(this, rawDataSourceFactory)
 
-        val httpFactory = OkHttpDataSource.Factory(client)
-            .setUserAgent(OndaOkHttpDownloader.USER_AGENT)
-        val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+        val isMetered = runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.isActiveNetworkMetered ?: false
+        }.getOrDefault(false)
 
+        val saveData = OndaDataSaverConfig.dataSaverEnabled || isMetered
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
-                /* maxBufferMs = */ 60_000,
-                /* bufferForPlaybackMs = */ 1_500,
-                /* bufferForPlaybackAfterRebufferMs = */ 3_000,
+                /* minBufferMs = */ if (saveData) 10_000 else 15_000,
+                /* maxBufferMs = */ if (saveData) 22_000 else 50_000,
+                /* bufferForPlaybackMs = */ 1_200,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_500,
             )
             .build()
 
         val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cachedDataSourceFactory))
             .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -186,8 +175,6 @@ class OndaPlaybackService : MediaSessionService() {
             mediaSession = null
         }
 
-        okHttpClient?.dispatcher?.executorService?.shutdown()
-        okHttpClient = null
         super.onDestroy()
     }
 

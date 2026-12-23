@@ -71,6 +71,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
     implementation("androidx.media3:media3-session:$media3Version")
     implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
+    implementation("androidx.media3:media3-database:$media3Version")
 
     // Native Kotlin networking & structured concurrency
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
@@ -78,4 +79,7 @@ dependencies {
 
     // Battle-tested YouTube search & stream extraction (NewPipeExtractor v0.27.2 — Dec 2026)
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
+
+    // Free, zero-server, offline on-device translation (50+ langs incl. Arabic)
+    implementation("com.google.mlkit:translate:17.0.3")
 }

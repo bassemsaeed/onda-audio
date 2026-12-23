@@ -11,19 +11,66 @@ import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Native Kotlin YouTube search (videos & channels), channel videos browser,
- * live discovery feed, and direct stream extraction powered by
- * NewPipeExtractor v0.27.2 (with Rhino JS deobfuscation preserved in R8).
+ * live discovery feed, StreamInfo TTL cache, size-matched thumbnails, and
+ * Opus-first content-aware stream extraction powered by NewPipeExtractor v0.27.2.
  */
 class YoutubeExtractorEngine {
 
+    private data class CachedStreamInfo(
+        val info: StreamInfo,
+        val fetchedAtMs: Long,
+    )
+
+    private val streamInfoCache = object : LinkedHashMap<String, CachedStreamInfo>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedStreamInfo>?): Boolean {
+            return size > MAX_CACHE_ENTRIES
+        }
+    }
+
     init {
         ensureInitialized()
+    }
+
+    suspend fun getOrFetchStreamInfo(
+        videoUrlOrId: String,
+        forceRefresh: Boolean = false,
+    ): StreamInfo = withContext(Dispatchers.IO) {
+        val fullUrl = if (videoUrlOrId.startsWith("http")) {
+            videoUrlOrId
+        } else {
+            "https://www.youtube.com/watch?v=$videoUrlOrId"
+        }
+        val key = extractVideoId(fullUrl)
+        val now = System.currentTimeMillis()
+
+        if (!forceRefresh) {
+            synchronized(streamInfoCache) {
+                val cached = streamInfoCache[key]
+                if (cached != null && now - cached.fetchedAtMs < STREAM_CACHE_TTL_MS) {
+                    return@withContext cached.info
+                }
+            }
+        }
+
+        val info = try {
+            StreamInfo.getInfo(ServiceList.YouTube, fullUrl)
+        } catch (e: Exception) {
+            Log.e(TAG, "StreamInfo extraction failed for $videoUrlOrId", e)
+            throw e
+        }
+
+        synchronized(streamInfoCache) {
+            streamInfoCache[key] = CachedStreamInfo(info, now)
+        }
+        info
     }
 
     suspend fun searchVideos(
@@ -70,7 +117,7 @@ class YoutubeExtractorEngine {
                     "id" to (ch.url ?: ch.name ?: ""),
                     "url" to (ch.url ?: ""),
                     "name" to (ch.name ?: "Channel"),
-                    "avatarUrl" to (ch.thumbnails.maxByOrNull { it.width }?.url ?: ""),
+                    "avatarUrl" to pickThumbnailByTarget(ch.thumbnails, targetWidth = 176),
                     "subscriberCount" to ch.subscriberCount,
                     "description" to (ch.description ?: ""),
                     "verified" to ch.isVerified,
@@ -106,8 +153,8 @@ class YoutubeExtractorEngine {
         mapOf(
             "url" to (info.url ?: channelUrl),
             "name" to (info.name ?: "Channel"),
-            "avatarUrl" to (info.avatars.maxByOrNull { it.width }?.url ?: ""),
-            "bannerUrl" to (info.banners.maxByOrNull { it.width }?.url ?: ""),
+            "avatarUrl" to pickThumbnailByTarget(info.avatars, targetWidth = 240),
+            "bannerUrl" to pickThumbnailByTarget(info.banners, targetWidth = 960),
             "subscriberCount" to info.subscriberCount,
             "description" to (info.description ?: ""),
             "verified" to info.isVerified,
@@ -148,28 +195,21 @@ class YoutubeExtractorEngine {
 
     suspend fun resolveStreams(videoUrlOrId: String): Map<String, Any?> =
         withContext(Dispatchers.IO) {
-            val fullUrl = if (videoUrlOrId.startsWith("http")) {
-                videoUrlOrId
-            } else {
-                "https://www.youtube.com/watch?v=$videoUrlOrId"
-            }
-
-            val info = try {
-                StreamInfo.getInfo(ServiceList.YouTube, fullUrl)
-            } catch (e: Exception) {
-                Log.e(TAG, "StreamInfo extraction failed for $videoUrlOrId", e)
-                throw e
-            }
-
-            val rawAudio = info.audioStreams
-                .filter { !it.content.isNullOrBlank() }
-
-            // Prefer M4A/AAC first (universal Android hardware decoding), then Opus/WebM by bitrate
-            val sortedAudio = rawAudio.sortedWith(
-                compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
-                    it.format?.suffix?.equals("m4a", ignoreCase = true) == true
-                }.thenByDescending { it.averageBitrate },
+            val info = getOrFetchStreamInfo(videoUrlOrId)
+            val inferredType = inferContentType(
+                title = info.name ?: "",
+                channel = info.uploaderName ?: "",
+                durationSeconds = info.duration.coerceAtLeast(0L),
+                hint = null,
             )
+            val isVoiceHeavy = inferredType == "lecture" || inferredType == "podcast"
+            val saveData = OndaDataSaverConfig.dataSaverEnabled
+
+            val rawAudio = info.audioStreams.filter { !it.content.isNullOrBlank() }
+
+            // Opus-first sorting saves 35–55% internet data at equivalent perceived quality.
+            // When Data Saver is on for voice-heavy lectures/podcasts, prefer the ~64 kbps Opus sweet spot.
+            val sortedAudio = sortAudioStreams(rawAudio, saveData = saveData, isVoiceHeavy = isVoiceHeavy)
 
             val audioStreams = sortedAudio.map { stream ->
                 val suffix = stream.format?.suffix ?: "m4a"
@@ -181,7 +221,7 @@ class YoutubeExtractorEngine {
                     "qualityLabel" to "${stream.averageBitrate} kbps ${suffix.uppercase(Locale.US)}",
                     "estimatedBytes" to estimateBytes(
                         durationSeconds = info.duration,
-                        bitrateKbps = stream.averageBitrate.coerceAtLeast(96),
+                        bitrateKbps = stream.averageBitrate.coerceAtLeast(48),
                     ),
                 )
             }
@@ -232,6 +272,32 @@ class YoutubeExtractorEngine {
             )
         }
 
+    private fun sortAudioStreams(
+        raw: List<AudioStream>,
+        saveData: Boolean,
+        isVoiceHeavy: Boolean,
+    ): List<AudioStream> {
+        fun isOpus(s: AudioStream): Boolean {
+            val mime = s.format?.mimeType?.lowercase(Locale.US).orEmpty()
+            val suffix = s.format?.suffix?.lowercase(Locale.US).orEmpty()
+            return mime.contains("webm") || mime.contains("opus") || suffix == "webm" || suffix == "opus"
+        }
+
+        if (!saveData) {
+            return raw.sortedWith(
+                compareByDescending<AudioStream> { isOpus(it) }
+                    .thenByDescending { it.averageBitrate },
+            )
+        }
+
+        val targetKbps = if (isVoiceHeavy) 64 else 128
+        return raw.sortedWith(
+            compareByDescending<AudioStream> { isOpus(it) }
+                .thenBy { abs(it.averageBitrate.coerceAtLeast(48) - targetKbps) }
+                .thenByDescending { it.averageBitrate },
+        )
+    }
+
     private fun mapStreamItem(
         item: StreamInfoItem,
         contentTypeHint: String?,
@@ -251,7 +317,7 @@ class YoutubeExtractorEngine {
             "title" to (item.name ?: "Untitled"),
             "channel" to (item.uploaderName ?: "Unknown"),
             "durationSeconds" to durationSeconds.toInt(),
-            "thumbnailUrl" to bestThumbnail(item),
+            "thumbnailUrl" to bestThumbnail(item, videoId),
             "viewCount" to item.viewCount,
             "publishedText" to (item.textualUploadDate ?: ""),
             "isLive" to (item.streamType.name.contains("LIVE", ignoreCase = true)),
@@ -259,10 +325,24 @@ class YoutubeExtractorEngine {
         )
     }
 
-    private fun bestThumbnail(item: StreamInfoItem): String {
-        val thumbs = item.thumbnails
-        return thumbs.maxByOrNull { it.width }?.url
-            ?: "https://i.ytimg.com/vi/${extractVideoId(item.url)}/hqdefault.jpg"
+    private fun bestThumbnail(item: StreamInfoItem, videoId: String): String {
+        val target = if (OndaDataSaverConfig.dataSaverEnabled) 480 else 720
+        val picked = pickThumbnailByTarget(item.thumbnails, targetWidth = target)
+        return picked.ifEmpty {
+            "https://i.ytimg.com/vi/$videoId/${if (OndaDataSaverConfig.dataSaverEnabled) "mqdefault" else "hqdefault"}.jpg"
+        }
+    }
+
+    private fun pickThumbnailByTarget(
+        thumbs: List<org.schabi.newpipe.extractor.Image>,
+        targetWidth: Int,
+    ): String {
+        if (thumbs.isEmpty()) return ""
+        val withWidth = thumbs.filter { it.width > 0 && !it.url.isNullOrBlank() }
+        if (withWidth.isEmpty()) {
+            return thumbs.firstOrNull { !it.url.isNullOrBlank() }?.url ?: ""
+        }
+        return withWidth.minByOrNull { abs(it.width - targetWidth) }?.url ?: ""
     }
 
     private fun extractVideoId(url: String): String {
@@ -317,6 +397,8 @@ class YoutubeExtractorEngine {
 
     companion object {
         private const val TAG = "OndaYoutubeExtractor"
+        private const val STREAM_CACHE_TTL_MS = 4L * 60L * 60L * 1000L // 4 hours
+        private const val MAX_CACHE_ENTRIES = 40
 
         @Volatile
         private var initialized = false

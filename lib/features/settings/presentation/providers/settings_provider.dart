@@ -4,10 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../media/domain/media_models.dart';
+import '../../../media/domain/subtitle_models.dart';
 import '../../../media/presentation/providers/media_providers.dart';
 import '../../domain/app_settings.dart';
 
-/// Persisted AppSettings notifier synced live to Kotlin downloader & Media3 EQ.
+/// Persisted AppSettings notifier synced live to Kotlin downloader, Data Saver & Media3 EQ.
 class SettingsNotifier extends Notifier<AppSettings> {
   @override
   AppSettings build() {
@@ -27,6 +28,11 @@ class SettingsNotifier extends Notifier<AppSettings> {
     await bridge.configureStorage(
       rootPath: next.customDownloadPath,
       useSubfolders: next.autoSubfolders,
+    );
+    await bridge.configureDataSaver(
+      dataSaverEnabled: next.dataSaverEnabled,
+      streamCacheMb: next.streamCacheMb,
+      mlKitWifiOnly: next.mlKitWifiOnly,
     );
     await bridge.setEqPreset(next.defaultEqPreset);
   }
@@ -79,6 +85,24 @@ class SettingsNotifier extends Notifier<AppSettings> {
 
   Future<void> setAutoPlayNext(bool value) =>
       _update(state.copyWith(autoPlayNext: value));
+
+  Future<void> setDataSaverEnabled(bool value) =>
+      _update(state.copyWith(dataSaverEnabled: value));
+
+  Future<void> setStreamCacheMb(int mb) =>
+      _update(state.copyWith(streamCacheMb: mb));
+
+  Future<void> setSubtitleTargetLang(String code) =>
+      _update(state.copyWith(subtitleTargetLang: code));
+
+  Future<void> setSubtitleDisplayMode(SubtitleDisplayMode mode) =>
+      _update(state.copyWith(subtitleDisplayMode: mode));
+
+  Future<void> setAutoFetchSubtitles(bool value) =>
+      _update(state.copyWith(autoFetchSubtitles: value));
+
+  Future<void> setMlKitWifiOnly(bool value) =>
+      _update(state.copyWith(mlKitWifiOnly: value));
 
   Future<void> replaceAll(AppSettings settings) => _update(settings);
 
@@ -159,14 +183,16 @@ final settingsProvider = NotifierProvider<SettingsNotifier, AppSettings>(
 );
 
 final storageTelemetryProvider = FutureProvider<StorageTelemetry>((ref) async {
-  // Re-fetch when download path or subfolder setting changes.
+  // Re-fetch when download path, subfolder or cache size setting changes.
   ref.watch(settingsProvider.select((s) => s.customDownloadPath));
   ref.watch(settingsProvider.select((s) => s.autoSubfolders));
+  ref.watch(settingsProvider.select((s) => s.streamCacheMb));
   final raw = await ref.watch(nativeBridgeProvider).getStorageInfo();
   if (raw == null) return StorageTelemetry.empty;
   return StorageTelemetry(
     downloadPath: (raw['downloadPath'] as String?) ?? 'Downloads/Onda',
     cacheBytes: (raw['cacheBytes'] as num?)?.toInt() ?? 0,
+    streamCacheBytes: (raw['streamCacheBytes'] as num?)?.toInt() ?? 0,
     downloadsBytes: (raw['downloadsBytes'] as num?)?.toInt() ?? 0,
     freeBytes: (raw['freeBytes'] as num?)?.toInt() ?? 0,
   );

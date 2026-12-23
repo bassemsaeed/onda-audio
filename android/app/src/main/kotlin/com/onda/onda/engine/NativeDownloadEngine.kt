@@ -32,12 +32,7 @@ class NativeDownloadEngine(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val knownTotals = ConcurrentHashMap<String, Long>()
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    private val client = OndaHttpClient.mediaClient
 
     @Volatile
     private var released = false
@@ -73,6 +68,7 @@ class NativeDownloadEngine(
 
     fun getStorageInfo(): Map<String, Any> {
         val root = getEffectiveDownloadDir()
+        val streamCacheBytes = OndaStreamCache.cacheSpaceBytes(context)
         val cacheBytes = dirSizeBytes(context.cacheDir) +
             (context.externalCacheDir?.let { dirSizeBytes(it) } ?: 0L)
         val downloadsBytes = dirSizeBytes(root)
@@ -80,19 +76,21 @@ class NativeDownloadEngine(
         return mapOf(
             "downloadPath" to root.absolutePath,
             "cacheBytes" to cacheBytes,
+            "streamCacheBytes" to streamCacheBytes,
             "downloadsBytes" to downloadsBytes,
             "freeBytes" to freeBytes,
         )
     }
 
     fun clearTempCache(): Long {
+        val streamBefore = OndaStreamCache.clear(context)
         val before = dirSizeBytes(context.cacheDir) +
             (context.externalCacheDir?.let { dirSizeBytes(it) } ?: 0L)
         runCatching { context.cacheDir.deleteRecursively() }
         runCatching { context.externalCacheDir?.deleteRecursively() }
         val after = dirSizeBytes(context.cacheDir) +
             (context.externalCacheDir?.let { dirSizeBytes(it) } ?: 0L)
-        return (before - after).coerceAtLeast(0L)
+        return (streamBefore + (before - after)).coerceAtLeast(0L)
     }
 
     private fun dirSizeBytes(dir: File?): Long {
