@@ -30,3 +30,6 @@
 -keep class androidx.media3.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**
+
+# Flutter optional Play Core deferred components (not used)
+-dontwarn com.google.android.play.core.**
