@@ -6,6 +6,7 @@ import '../../data/local_store.dart';
 import '../../data/media_repository.dart';
 import '../../data/native_channel_bridge.dart';
 import '../../domain/media_models.dart';
+import '../../../settings/domain/app_settings.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
 
 // ---------------------------------------------------------------------------
@@ -138,7 +139,19 @@ class RecentSearchesNotifier extends Notifier<List<String>> {
   Future<void> _hydrate() async {
     final saved = await ref.read(localStoreProvider).loadRecentSearches();
     if (!ref.mounted || saved == null) return;
-    state = saved;
+    if (state.isEmpty) {
+      state = saved;
+    } else {
+      final seen = <String>{};
+      final merged = <String>[];
+      for (final term in [...state, ...saved]) {
+        final key = term.trim().toLowerCase();
+        if (key.isEmpty || !seen.add(key)) continue;
+        merged.add(term.trim());
+      }
+      state = merged.take(10).toList(growable: false);
+      ref.read(localStoreProvider).saveRecentSearches(state);
+    }
   }
 
   void add(String query) {
@@ -268,7 +281,16 @@ class MediaListsNotifier extends Notifier<List<MediaList>> {
   Future<void> _hydrate() async {
     final saved = await ref.read(localStoreProvider).loadLists();
     if (!ref.mounted || saved == null) return;
-    state = saved;
+    if (state.isEmpty) {
+      state = saved;
+    } else {
+      final existingIds = state.map((l) => l.id).toSet();
+      state = [
+        ...state,
+        ...saved.where((l) => !existingIds.contains(l.id)),
+      ];
+      _save();
+    }
   }
 
   void _save() => ref.read(localStoreProvider).saveLists(state);
@@ -288,6 +310,12 @@ class MediaListsNotifier extends Notifier<List<MediaList>> {
     state = [list, ...state];
     _save();
     return list;
+  }
+
+  void restoreList(MediaList list) {
+    if (state.any((l) => l.id == list.id)) return;
+    state = [list, ...state];
+    _save();
   }
 
   void togglePin(String listId) {
@@ -366,7 +394,16 @@ class BookmarksNotifier extends Notifier<List<AudioBookmark>> {
   Future<void> _hydrate() async {
     final saved = await ref.read(localStoreProvider).loadBookmarks();
     if (!ref.mounted || saved == null) return;
-    state = saved;
+    if (state.isEmpty) {
+      state = saved;
+    } else {
+      final existingIds = state.map((b) => b.id).toSet();
+      state = [
+        ...state,
+        ...saved.where((b) => !existingIds.contains(b.id)),
+      ];
+      _save();
+    }
   }
 
   void _save() => ref.read(localStoreProvider).saveBookmarks(state);
@@ -413,6 +450,94 @@ class BookmarksNotifier extends Notifier<List<AudioBookmark>> {
 final bookmarksProvider =
     NotifierProvider<BookmarksNotifier, List<AudioBookmark>>(
   BookmarksNotifier.new,
+);
+
+// ---------------------------------------------------------------------------
+// Watch / Listening History (Persisted, Deduplicated, Max 150)
+// ---------------------------------------------------------------------------
+
+class WatchHistoryNotifier extends Notifier<List<HistoryEntry>> {
+  static const int _maxEntries = 150;
+
+  @override
+  List<HistoryEntry> build() {
+    _hydrate();
+    return const [];
+  }
+
+  Future<void> _hydrate() async {
+    final saved = await ref.read(localStoreProvider).loadHistory();
+    if (!ref.mounted || saved == null) return;
+    if (state.isEmpty) {
+      state = saved;
+    } else {
+      final seen = state.map((e) => e.item.id).toSet();
+      state = [
+        ...state,
+        ...saved.where((e) => !seen.contains(e.item.id)),
+      ].take(_maxEntries).toList(growable: false);
+      _save();
+    }
+  }
+
+  void _save() => ref.read(localStoreProvider).saveHistory(state);
+
+  void recordPlay(MediaItem item, {int positionSeconds = 0}) {
+    final entry = HistoryEntry(
+      item: item,
+      playedAt: DateTime.now(),
+      positionSeconds: positionSeconds,
+    );
+    state = [
+      entry,
+      ...state.where((e) => e.item.id != item.id),
+    ].take(_maxEntries).toList(growable: false);
+    _save();
+  }
+
+  void updatePosition(String itemId, int positionSeconds) {
+    if (positionSeconds <= 0) return;
+    var changed = false;
+    final next = state.map((e) {
+      if (e.item.id != itemId) return e;
+      if (e.positionSeconds == positionSeconds) return e;
+      changed = true;
+      return e.copyWith(positionSeconds: positionSeconds);
+    }).toList(growable: false);
+    if (changed) {
+      state = next;
+      _save();
+    }
+  }
+
+  void remove(String itemId) {
+    state = state.where((e) => e.item.id != itemId).toList(growable: false);
+    _save();
+  }
+
+  void mergeHistory(List<HistoryEntry> incoming) {
+    final byId = <String, HistoryEntry>{};
+    for (final e in [...state, ...incoming]) {
+      final prev = byId[e.item.id];
+      if (prev == null || e.playedAt.isAfter(prev.playedAt)) {
+        byId[e.item.id] = e;
+      }
+    }
+    final sorted = byId.values.toList()
+      ..sort((a, b) => b.playedAt.compareTo(a.playedAt));
+    state = sorted.take(_maxEntries).toList(growable: false);
+    _save();
+  }
+
+  void clearAll() {
+    state = const [];
+    _save();
+  }
+}
+
+final watchHistoryProvider =
+    NotifierProvider<WatchHistoryNotifier, List<HistoryEntry>>(
+  WatchHistoryNotifier.new,
 );
 
 // ---------------------------------------------------------------------------
@@ -504,6 +629,11 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
       clearAbLoop: true,
       clearError: true,
     );
+
+    ref.read(watchHistoryProvider.notifier).recordPlay(
+          item,
+          positionSeconds: savedPos.inSeconds,
+        );
 
     final repo = ref.read(mediaRepositoryProvider);
     final bridge = ref.read(nativeBridgeProvider);
@@ -667,6 +797,8 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
       clearError: true,
     );
 
+    ref.read(watchHistoryProvider.notifier).recordPlay(task.item);
+
     final started = await ref.read(nativeBridgeProvider).playAudio(
           trackId: task.item.id,
           streamUrl: localPath,
@@ -800,6 +932,7 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
       ref.read(localStoreProvider).saveResumePositions(
             _resumeMemory.map((k, v) => MapEntry(k, v.inSeconds)),
           );
+      ref.read(watchHistoryProvider.notifier).updatePosition(item.id, sec);
     }
   }
 
@@ -908,8 +1041,80 @@ final vaultFormatFilterProvider =
   VaultFormatFilterNotifier.new,
 );
 
+class ListBatchProgress {
+  const ListBatchProgress({
+    required this.listId,
+    required this.listName,
+    required this.total,
+    required this.completed,
+    required this.skipped,
+    required this.failed,
+    required this.isRunning,
+    required this.currentTitle,
+    required this.targetFolder,
+    this.failedTitles = const [],
+    this.cancelled = false,
+  });
+
+  final String listId;
+  final String listName;
+  final int total;
+  final int completed;
+  final int skipped;
+  final int failed;
+  final bool isRunning;
+  final String currentTitle;
+  final String targetFolder;
+  final List<String> failedTitles;
+  final bool cancelled;
+
+  int get doneCount => completed + skipped + failed;
+  double get progress => total > 0 ? (doneCount / total).clamp(0.0, 1.0) : 0.0;
+
+  ListBatchProgress copyWith({
+    int? completed,
+    int? skipped,
+    int? failed,
+    bool? isRunning,
+    String? currentTitle,
+    List<String>? failedTitles,
+    bool? cancelled,
+  }) {
+    return ListBatchProgress(
+      listId: listId,
+      listName: listName,
+      total: total,
+      completed: completed ?? this.completed,
+      skipped: skipped ?? this.skipped,
+      failed: failed ?? this.failed,
+      isRunning: isRunning ?? this.isRunning,
+      currentTitle: currentTitle ?? this.currentTitle,
+      targetFolder: targetFolder,
+      failedTitles: failedTitles ?? this.failedTitles,
+      cancelled: cancelled ?? this.cancelled,
+    );
+  }
+}
+
+class ListBatchNotifier extends Notifier<ListBatchProgress?> {
+  @override
+  ListBatchProgress? build() => null;
+
+  void update(ListBatchProgress? progress) => state = progress;
+  void clear() => state = null;
+}
+
+final listBatchProvider =
+    NotifierProvider<ListBatchNotifier, ListBatchProgress?>(
+  ListBatchNotifier.new,
+);
+
 class DownloadsNotifier extends Notifier<List<DownloadTask>> {
   StreamSubscription<Map<Object?, Object?>>? _nativeSub;
+  final Map<String, Completer<String>> _terminalWaiters = {};
+  int _batchSeq = 0;
+  bool _batchCancelRequested = false;
+  String? _activeBatchDownloadId;
 
   @override
   List<DownloadTask> build() {
@@ -922,6 +1127,14 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
     _hydrate();
 
     ref.onDispose(() {
+      _batchSeq++;
+      _batchCancelRequested = true;
+      for (final waiter in _terminalWaiters.values) {
+        if (!waiter.isCompleted) {
+          waiter.complete('cancelled');
+        }
+      }
+      _terminalWaiters.clear();
       _nativeSub?.cancel();
       _nativeSub = null;
     });
@@ -943,16 +1156,27 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
     ref.read(localStoreProvider).saveCompletedDownloads(state);
   }
 
-  Future<void> enqueueDownload({
+  void _resolveWaiter(String downloadId, String status) {
+    final waiter = _terminalWaiters.remove(downloadId);
+    if (waiter != null && !waiter.isCompleted) {
+      waiter.complete(status);
+    }
+  }
+
+  Future<String> enqueueDownload({
     required MediaItem item,
     required StreamOption option,
     required ContentType contentType,
+    String? folderName,
+    String? fileNameOverride,
+    String? downloadIdOverride,
   }) async {
     final safeId = item.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '');
     final qualityTag =
         option.resolution.isNotEmpty ? option.resolution : '${option.bitrateKbps}k';
-    final id = 'dl_${safeId}_${option.format.name}_$qualityTag';
-    final fileName =
+    final id = downloadIdOverride ??
+        'dl_${safeId}_${option.format.name}_$qualityTag';
+    final fileName = fileNameOverride ??
         'onda_${safeId}_${option.format.name}_$qualityTag.${option.extension}';
 
     final totalBytes = option.estimatedBytes;
@@ -965,6 +1189,7 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
       qualityLabel: option.qualityLabel,
       streamUrl: option.url,
       fileName: fileName,
+      folderName: folderName,
       status: DownloadActive(
         downloadedBytes: 0,
         totalBytes: totalBytes,
@@ -982,8 +1207,9 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
           streamUrl: option.url,
           fileName: fileName,
           category: contentType,
+          folderName: folderName,
         );
-    if (!ref.mounted) return;
+    if (!ref.mounted) return id;
     if (localPath == null) {
       state = state.map((t) {
         if (t.id != id) return t;
@@ -994,7 +1220,285 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
           ),
         );
       }).toList(growable: false);
+      _resolveWaiter(id, 'failed');
     }
+    return id;
+  }
+
+  /// Cancels any active full-list batch download while keeping completed files intact.
+  Future<void> cancelListBatch() async {
+    _batchCancelRequested = true;
+    _batchSeq++;
+    final activeId = _activeBatchDownloadId;
+    if (activeId != null) {
+      await pause(activeId);
+      _resolveWaiter(activeId, 'cancelled');
+    }
+    if (!ref.mounted) return;
+    final current = ref.read(listBatchProvider);
+    if (current != null && current.isRunning) {
+      ref.read(listBatchProvider.notifier).update(
+            current.copyWith(
+              isRunning: false,
+              cancelled: true,
+              currentTitle: 'Cancelled',
+            ),
+          );
+    }
+  }
+
+  /// Downloads every unique non-live track in [list] into `lists/<list.name>/`
+  /// sequentially with just-in-time stream resolution, skip-completed logic,
+  /// single-track failure tolerance, and an ordered `.m3u` manifest.
+  /// Never modifies or deletes [list].
+  Future<void> downloadListAsFolder({
+    required MediaList list,
+    required DownloadFormat format,
+    required AudioQualityPref audioQuality,
+    required VideoQualityPref videoQuality,
+  }) async {
+    // Deduplicate by video ID while preserving user playlist order.
+    final seenIds = <String>{};
+    final uniqueItems = <MediaItem>[];
+    for (final item in list.items) {
+      if (item.id.trim().isEmpty || !seenIds.add(item.id)) continue;
+      uniqueItems.add(item);
+    }
+    if (uniqueItems.isEmpty) return;
+
+    final seq = ++_batchSeq;
+    _batchCancelRequested = false;
+    final previousActiveId = _activeBatchDownloadId;
+    if (previousActiveId != null) {
+      _activeBatchDownloadId = null;
+      await pause(previousActiveId);
+      _resolveWaiter(previousActiveId, 'cancelled');
+    }
+    if (!ref.mounted || seq != _batchSeq) return;
+    final folderName = list.name.trim().isEmpty ? 'playlist' : list.name.trim();
+    final safeListId =
+        list.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '').ifEmptyOrFallback('list');
+    final qualityTag = format == DownloadFormat.audio
+        ? audioQuality.name
+        : videoQuality.name;
+    final batchNotifier = ref.read(listBatchProvider.notifier);
+    final repo = ref.read(mediaRepositoryProvider);
+    final bridge = ref.read(nativeBridgeProvider);
+
+    var completed = 0;
+    var skipped = 0;
+    var failed = 0;
+    final failedTitles = <String>[];
+    final manifestEntries = <Map<String, String>>[];
+
+    var progress = ListBatchProgress(
+      listId: list.id,
+      listName: list.name,
+      total: uniqueItems.length,
+      completed: 0,
+      skipped: 0,
+      failed: 0,
+      isRunning: true,
+      currentTitle: uniqueItems.first.title,
+      targetFolder: 'lists/$folderName',
+    );
+    batchNotifier.update(progress);
+
+    for (var i = 0; i < uniqueItems.length; i++) {
+      if (_batchCancelRequested || seq != _batchSeq || !ref.mounted) break;
+
+      final item = uniqueItems[i];
+      final safeItemId =
+          item.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '').ifEmptyOrFallback('v$i');
+      final downloadId = 'dl_list_${safeListId}_${safeItemId}_${format.name}_$qualityTag';
+      final pad = (i + 1).toString().padLeft(uniqueItems.length >= 100 ? 3 : 2, '0');
+
+      progress = progress.copyWith(currentTitle: item.title);
+      batchNotifier.update(progress);
+
+      // Skip live broadcasts cleanly.
+      if (item.isLive) {
+        failed++;
+        failedTitles.add('${item.title} (live)');
+        progress = progress.copyWith(
+          failed: failed,
+          failedTitles: List.unmodifiable(failedTitles),
+        );
+        batchNotifier.update(progress);
+        continue;
+      }
+
+      // Skip already completed downloads for the same folder & format.
+      final existing = state.where((t) {
+        final isCompleted = switch (t.status) {
+          DownloadCompleted(:final localPath) => localPath.isNotEmpty,
+          _ => false,
+        };
+        if (!isCompleted) return false;
+        return t.id == downloadId ||
+            (t.item.id == item.id &&
+                t.format == format &&
+                t.folderName == folderName);
+      }).firstOrNull;
+      if (existing != null) {
+        skipped++;
+        manifestEntries.add({
+          'fileName': existing.fileName,
+          'title': item.title,
+          'durationSeconds': '${item.durationSeconds}',
+        });
+        progress = progress.copyWith(skipped: skipped);
+        batchNotifier.update(progress);
+        continue;
+      }
+
+      // Resolve stream URL just-in-time so signed googlevideo URLs never expire.
+      StreamOption? selected;
+      try {
+        final streams = await repo.resolveStreams(item);
+        if (_batchCancelRequested || seq != _batchSeq || !ref.mounted) break;
+        selected = _pickStreamOption(
+          streams: streams,
+          format: format,
+          audioQuality: audioQuality,
+          videoQuality: videoQuality,
+        );
+      } catch (_) {
+        selected = null;
+      }
+
+      if (selected == null || selected.url.isEmpty) {
+        failed++;
+        failedTitles.add(item.title);
+        progress = progress.copyWith(
+          failed: failed,
+          failedTitles: List.unmodifiable(failedTitles),
+        );
+        batchNotifier.update(progress);
+        continue;
+      }
+
+      final safeTitle = _truncateTitleForFile(item.title);
+      final fileName = '${pad}_${safeTitle}_$safeItemId.${selected.extension}';
+
+      final waiter = Completer<String>();
+      _terminalWaiters[downloadId] = waiter;
+      _activeBatchDownloadId = downloadId;
+
+      await enqueueDownload(
+        item: item,
+        option: selected,
+        contentType: item.contentType,
+        folderName: folderName,
+        fileNameOverride: fileName,
+        downloadIdOverride: downloadId,
+      );
+
+      final outcome = await waiter.future;
+      _terminalWaiters.remove(downloadId);
+      if (_activeBatchDownloadId == downloadId) {
+        _activeBatchDownloadId = null;
+      }
+
+      if (_batchCancelRequested || seq != _batchSeq || !ref.mounted) {
+        break;
+      }
+
+      if (outcome == 'completed') {
+        completed++;
+        manifestEntries.add({
+          'fileName': fileName,
+          'title': item.title,
+          'durationSeconds': '${item.durationSeconds}',
+        });
+        progress = progress.copyWith(completed: completed);
+      } else {
+        failed++;
+        failedTitles.add(item.title);
+        progress = progress.copyWith(
+          failed: failed,
+          failedTitles: List.unmodifiable(failedTitles),
+        );
+      }
+      batchNotifier.update(progress);
+    }
+
+    if (manifestEntries.isNotEmpty) {
+      await bridge.writePlaylistManifest(
+        folderName: folderName,
+        entries: manifestEntries,
+      );
+    }
+
+    if (!ref.mounted || seq != _batchSeq) return;
+    batchNotifier.update(
+      progress.copyWith(
+        isRunning: false,
+        cancelled: _batchCancelRequested,
+        currentTitle: _batchCancelRequested
+            ? 'Cancelled'
+            : (failed == 0 ? 'All saved' : 'Finished with $failed skipped'),
+      ),
+    );
+  }
+
+  StreamOption? _pickStreamOption({
+    required ResolvedMediaStreams streams,
+    required DownloadFormat format,
+    required AudioQualityPref audioQuality,
+    required VideoQualityPref videoQuality,
+  }) {
+    if (format == DownloadFormat.audio) {
+      final opts = streams.audioOptions;
+      if (opts.isEmpty) {
+        if (streams.bestAudioUrl.isEmpty) return null;
+        return StreamOption(
+          url: streams.bestAudioUrl,
+          format: DownloadFormat.audio,
+          qualityLabel: 'Best Audio',
+          extension: 'm4a',
+          estimatedBytes: 0,
+        );
+      }
+      final sorted = [...opts]
+        ..sort((a, b) => b.bitrateKbps.compareTo(a.bitrateKbps));
+      return switch (audioQuality) {
+        AudioQualityPref.highest => sorted.first,
+        AudioQualityPref.balanced => sorted.firstWhere(
+            (o) => o.bitrateKbps > 0 && o.bitrateKbps <= 136,
+            orElse: () => sorted.last,
+          ),
+        AudioQualityPref.voiceSaver => sorted.firstWhere(
+            (o) => o.bitrateKbps > 0 && o.bitrateKbps <= 72,
+            orElse: () => sorted.last,
+          ),
+      };
+    }
+
+    final opts = streams.videoOptions;
+    if (opts.isEmpty) return null;
+    int parseHeight(StreamOption o) {
+      final m = RegExp(r'(\d{3,4})').firstMatch(o.resolution);
+      return int.tryParse(m?.group(1) ?? '') ?? 0;
+    }
+
+    final sorted = [...opts]
+      ..sort((a, b) => parseHeight(b).compareTo(parseHeight(a)));
+    final target = videoQuality.targetHeight;
+    return sorted.firstWhere(
+      (o) => parseHeight(o) > 0 && parseHeight(o) <= target,
+      orElse: () => sorted.last,
+    );
+  }
+
+  String _truncateTitleForFile(String raw) {
+    final cleaned = raw
+        .replaceAll('..', '')
+        .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), ' ')
+        .replaceAll(RegExp(r'\s+'), '_')
+        .replaceAll(RegExp(r'^[._]+|[._]+$'), '');
+    if (cleaned.isEmpty) return 'track';
+    return cleaned.length > 48 ? cleaned.substring(0, 48) : cleaned;
   }
 
   Future<void> pause(String downloadId) async {
@@ -1014,6 +1518,7 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
         _ => task,
       };
     }).toList(growable: false);
+    _resolveWaiter(downloadId, 'paused');
   }
 
   Future<void> resume(String downloadId) async {
@@ -1045,6 +1550,7 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
           streamUrl: task.streamUrl,
           fileName: task.fileName,
           category: task.contentType,
+          folderName: task.folderName,
         );
     if (!ref.mounted) return;
     if (localPath == null) {
@@ -1057,6 +1563,7 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
           ),
         );
       }).toList(growable: false);
+      _resolveWaiter(task.id, 'failed');
     }
   }
 
@@ -1070,6 +1577,7 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
     await ref.read(nativeBridgeProvider).deleteDownload(downloadId, localPath);
     if (!ref.mounted) return;
     state = state.where((t) => t.id != downloadId).toList(growable: false);
+    _resolveWaiter(downloadId, 'cancelled');
     _persistCompleted();
   }
 
@@ -1126,7 +1634,14 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
     if (finishedAny) {
       _persistCompleted();
     }
+    if (status == 'completed' || status == 'failed' || status == 'paused') {
+      _resolveWaiter(id, status!);
+    }
   }
+}
+
+extension on String {
+  String ifEmptyOrFallback(String fallback) => isEmpty ? fallback : this;
 }
 
 final downloadsProvider = NotifierProvider<DownloadsNotifier, List<DownloadTask>>(

@@ -121,12 +121,16 @@ class SettingsNotifier extends Notifier<AppSettings> {
           .read(bookmarksProvider)
           .map((b) => b.toJson())
           .toList(growable: false),
+      'history': ref
+          .read(watchHistoryProvider)
+          .map((h) => h.toJson())
+          .toList(growable: false),
       'recentSearches': ref.read(recentSearchesProvider),
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
   }
 
-  /// Restores Lists, Bookmarks, Recent Searches & Settings from a JSON backup.
+  /// Restores Lists, Bookmarks, History, Recent Searches & Settings from a JSON backup.
   /// Returns the count of imported lists.
   Future<int> restoreFromBackupJson(String rawJson) async {
     final decoded = jsonDecode(rawJson);
@@ -154,6 +158,16 @@ class SettingsNotifier extends Notifier<AppSettings> {
       ref.read(bookmarksProvider.notifier).mergeBookmarks(parsedBookmarks);
     }
 
+    final rawHistory = decoded['history'];
+    if (rawHistory is List<dynamic>) {
+      final parsedHistory = rawHistory
+          .whereType<Map<String, dynamic>>()
+          .map(HistoryEntry.fromJson)
+          .whereType<HistoryEntry>()
+          .toList(growable: false);
+      ref.read(watchHistoryProvider.notifier).mergeHistory(parsedHistory);
+    }
+
     final rawRecent = decoded['recentSearches'];
     if (rawRecent is List<dynamic>) {
       final terms = rawRecent.whereType<String>().toList(growable: false);
@@ -172,6 +186,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
     await ref.read(localStoreProvider).clearAll();
     ref.read(mediaListsProvider.notifier).replaceAll(const []);
     ref.read(bookmarksProvider.notifier).replaceAll(const []);
+    ref.read(watchHistoryProvider.notifier).clearAll();
     ref.read(recentSearchesProvider.notifier).clearAll();
     state = const AppSettings();
     await _syncNative(state);

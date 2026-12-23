@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -55,19 +57,31 @@ const _fixtureChannel = ChannelItem(
 );
 
 class _FakeLocalStore extends OndaLocalStore {
+  _FakeLocalStore({this.initialLists});
+  final List<MediaList>? initialLists;
+  List<MediaList>? savedLists;
+  List<HistoryEntry>? savedHistory;
   AppSettings? savedSettings;
   bool cleared = false;
 
   @override
   Future<void> ensureLoaded() async {}
   @override
-  Future<List<MediaList>?> loadLists() async => null;
+  Future<List<MediaList>?> loadLists() async => initialLists ?? savedLists;
   @override
-  Future<void> saveLists(List<MediaList> lists) async {}
+  Future<void> saveLists(List<MediaList> lists) async {
+    savedLists = lists;
+  }
   @override
   Future<List<AudioBookmark>?> loadBookmarks() async => null;
   @override
   Future<void> saveBookmarks(List<AudioBookmark> bookmarks) async {}
+  @override
+  Future<List<HistoryEntry>?> loadHistory() async => savedHistory;
+  @override
+  Future<void> saveHistory(List<HistoryEntry> entries) async {
+    savedHistory = entries;
+  }
   @override
   Future<List<String>?> loadRecentSearches() async => null;
   @override
@@ -89,6 +103,8 @@ class _FakeLocalStore extends OndaLocalStore {
   @override
   Future<void> clearAll() async {
     cleared = true;
+    savedLists = null;
+    savedHistory = null;
     savedSettings = null;
   }
 }
@@ -192,8 +208,17 @@ class _FakeNativeBridge extends NativeChannelBridge {
     required String streamUrl,
     required String fileName,
     required ContentType category,
+    String? folderName,
   }) async =>
-      '/data/onda/$fileName';
+      folderName != null
+          ? '/data/onda/lists/$folderName/$fileName'
+          : '/data/onda/$fileName';
+  @override
+  Future<String?> writePlaylistManifest({
+    required String folderName,
+    required List<Map<String, String>> entries,
+  }) async =>
+      '/data/onda/lists/$folderName/$folderName.m3u';
   @override
   Future<bool> pauseDownload(String downloadId) async => true;
   @override
@@ -660,6 +685,260 @@ void main() {
       expect(p.message, 'Download Arabic pack');
     });
   });
+
+  group('v1.5.0 Persistent Lists, Folder Downloads & History', () {
+    test('WatchHistoryNotifier deduplicates, updates position, and round-trips backup',
+        () async {
+      final source = _makeContainer();
+      addTearDown(source.dispose);
+
+      final history = source.read(watchHistoryProvider.notifier);
+      history.recordPlay(_fixtureItems[0], positionSeconds: 15);
+      history.recordPlay(_fixtureItems[1], positionSeconds: 40);
+      history.recordPlay(_fixtureItems[0], positionSeconds: 90);
+      history.updatePosition(_fixtureItems[0].id, 120);
+
+      final items = source.read(watchHistoryProvider);
+      expect(items.length, 2);
+      expect(items.first.item.id, _fixtureItems[0].id);
+      expect(items.first.positionSeconds, 120);
+
+      final backupJson =
+          source.read(settingsProvider.notifier).buildBackupJson();
+
+      final target = _makeContainer();
+      addTearDown(target.dispose);
+      await target
+          .read(settingsProvider.notifier)
+          .restoreFromBackupJson(backupJson);
+
+      final restored = target.read(watchHistoryProvider);
+      expect(restored.length, 2);
+      expect(restored.first.positionSeconds, 120);
+
+      target.read(watchHistoryProvider.notifier).remove(_fixtureItems[0].id);
+      expect(target.read(watchHistoryProvider).length, 1);
+
+      target.read(watchHistoryProvider.notifier).clearAll();
+      expect(target.read(watchHistoryProvider), isEmpty);
+    });
+
+    test('downloadListAsFolder dedupes, skips live, continues past failures, writes m3u, and keeps list intact',
+        () async {
+      final fakeBridge = _BatchFakeNativeBridge(failVideoId: 'failVid0001');
+      final container = ProviderContainer(
+        overrides: [
+          localStoreProvider.overrideWithValue(_FakeLocalStore()),
+          nativeBridgeProvider.overrideWithValue(fakeBridge),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final list = MediaList(
+        id: 'list_study_1',
+        name: 'محاضرات الذكاء',
+        accentType: ContentType.lecture,
+        items: [
+          _fixtureItems[0],
+          _fixtureItems[0], // duplicate should be deduped
+          const MediaItem(
+            id: 'failVid0001',
+            url: 'https://www.youtube.com/watch?v=failVid0001',
+            title: 'Broken Video',
+            channel: 'Test',
+            durationSeconds: 300,
+            thumbnailUrl: '',
+            contentType: ContentType.lecture,
+          ),
+          _fixtureItems[2], // live stream should be skipped/failed cleanly
+          _fixtureItems[1],
+        ],
+      );
+      container.read(mediaListsProvider.notifier).restoreList(list);
+
+      await container.read(downloadsProvider.notifier).downloadListAsFolder(
+            list: list,
+            format: DownloadFormat.audio,
+            audioQuality: AudioQualityPref.highest,
+            videoQuality: VideoQualityPref.p720,
+          );
+
+      final batch = container.read(listBatchProvider)!;
+      expect(batch.isRunning, isFalse);
+      expect(batch.total, 4); // duplicate removed
+      expect(batch.completed, 2); // _fixtureItems[0] & _fixtureItems[1]
+      expect(batch.failed, 2); // Broken Video + live stream
+      expect(fakeBridge.lastManifestFolder, 'محاضرات الذكاء');
+      expect(fakeBridge.lastManifestEntries.length, 2);
+      expect(
+        container.read(mediaListsProvider).single.items.length,
+        5, // source list untouched!
+      );
+
+      // Re-running skips already-completed items cleanly
+      await container.read(downloadsProvider.notifier).downloadListAsFolder(
+            list: list,
+            format: DownloadFormat.audio,
+            audioQuality: AudioQualityPref.highest,
+            videoQuality: VideoQualityPref.p720,
+          );
+      final rerun = container.read(listBatchProvider)!;
+      expect(rerun.skipped, 2);
+      expect(rerun.completed, 0);
+    });
+
+    test('delayed hydration merges early created lists without wiping disk lists',
+        () async {
+      final gate = Completer<List<MediaList>?>();
+      final store = _DelayedFakeLocalStore(gate.future);
+      final container = ProviderContainer(
+        overrides: [
+          localStoreProvider.overrideWithValue(store),
+          nativeBridgeProvider.overrideWithValue(_FakeNativeBridge()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Read triggers _hydrate() while disk read is still pending
+      expect(container.read(mediaListsProvider), isEmpty);
+
+      // User creates a new list BEFORE disk finishes loading
+      container
+          .read(mediaListsProvider.notifier)
+          .createList(name: 'New Early', accentType: ContentType.podcast);
+
+      // Disk read finishes with an older persisted list
+      gate.complete([
+        MediaList(
+          id: 'list_saved_1',
+          name: 'Saved Study',
+          accentType: ContentType.lecture,
+          items: [_fixtureItems.first],
+        ),
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final names = container.read(mediaListsProvider).map((l) => l.name).toList();
+      expect(names, containsAll(['New Early', 'Saved Study']));
+      expect(store.savedLists?.length, 2);
+    });
+
+    testWidgets('Library shows History and confirms List Delete with Undo',
+        (tester) async {
+      final store = _FakeLocalStore(
+        initialLists: [
+          MediaList(
+            id: 'list_1',
+            name: 'Study Mix',
+            accentType: ContentType.lecture,
+            items: [_fixtureItems.first],
+          ),
+        ],
+      );
+      final container = ProviderContainer(
+        overrides: [
+          localStoreProvider.overrideWithValue(store),
+          nativeBridgeProvider.overrideWithValue(_FakeNativeBridge()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container
+          .read(watchHistoryProvider.notifier)
+          .recordPlay(_fixtureItems.first, positionSeconds: 120);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const OndaApp(useGoogleFonts: false),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(LucideIcons.library).last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('History'), findsOneWidget);
+      expect(find.text('Study Mix'), findsOneWidget);
+
+      // Open list detail sheet and tap Delete List
+      await tester.tap(find.text('Study Mix'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Delete List'));
+      await tester.pumpAndSettle();
+
+      // Confirmation dialog prevents accidental delete
+      expect(find.text('Delete "Study Mix"?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pumpAndSettle();
+      expect(container.read(mediaListsProvider), isEmpty);
+
+      // Undo restores the deleted list
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(container.read(mediaListsProvider).single.name, 'Study Mix');
+    });
+  });
+}
+
+class _DelayedFakeLocalStore extends _FakeLocalStore {
+  _DelayedFakeLocalStore(this._listsFuture);
+  final Future<List<MediaList>?> _listsFuture;
+
+  @override
+  Future<List<MediaList>?> loadLists() => _listsFuture;
+}
+
+class _BatchFakeNativeBridge extends _FakeNativeBridge {
+  _BatchFakeNativeBridge({this.failVideoId});
+  final String? failVideoId;
+  final StreamController<Map<Object?, Object?>> _dlController =
+      StreamController<Map<Object?, Object?>>.broadcast();
+  String? lastManifestFolder;
+  List<Map<String, String>> lastManifestEntries = const [];
+
+  @override
+  Stream<Map<Object?, Object?>> downloadEvents() => _dlController.stream;
+
+  @override
+  Future<ResolvedMediaStreams> resolveStreams(String videoId) async {
+    if (videoId == failVideoId) {
+      throw const NativeExtractorException('Extraction failed');
+    }
+    return super.resolveStreams(videoId);
+  }
+
+  @override
+  Future<String?> startDownload({
+    required String downloadId,
+    required String streamUrl,
+    required String fileName,
+    required ContentType category,
+    String? folderName,
+  }) async {
+    final path = '/data/onda/lists/${folderName ?? ''}/$fileName';
+    scheduleMicrotask(() {
+      _dlController.add({
+        'downloadId': downloadId,
+        'status': 'completed',
+        'downloadedBytes': 1024,
+        'totalBytes': 1024,
+        'speedBytesPerSec': 0,
+        'localPath': path,
+      });
+    });
+    return path;
+  }
+
+  @override
+  Future<String?> writePlaylistManifest({
+    required String folderName,
+    required List<Map<String, String>> entries,
+  }) async {
+    lastManifestFolder = folderName;
+    lastManifestEntries = entries;
+    return '/data/onda/lists/$folderName/$folderName.m3u';
+  }
 }
 
 class _FakeNativeBridgeWithFallbacks extends _FakeNativeBridge {

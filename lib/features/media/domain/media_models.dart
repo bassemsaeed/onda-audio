@@ -410,6 +410,53 @@ class StreamOption {
   int get hashCode => Object.hash(url, format, qualityLabel);
 }
 
+/// Persisted watch / listening history item recorded when a track is played.
+@immutable
+class HistoryEntry {
+  const HistoryEntry({
+    required this.item,
+    required this.playedAt,
+    this.positionSeconds = 0,
+  });
+
+  final MediaItem item;
+  final DateTime playedAt;
+  final int positionSeconds;
+
+  double get progress {
+    if (item.durationSeconds <= 0 || positionSeconds <= 0) return 0;
+    return (positionSeconds / item.durationSeconds).clamp(0.0, 1.0);
+  }
+
+  HistoryEntry copyWith({
+    DateTime? playedAt,
+    int? positionSeconds,
+  }) {
+    return HistoryEntry(
+      item: item,
+      playedAt: playedAt ?? this.playedAt,
+      positionSeconds: positionSeconds ?? this.positionSeconds,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'item': item.toJson(),
+        'playedAt': playedAt.toIso8601String(),
+        'positionSeconds': positionSeconds,
+      };
+
+  static HistoryEntry? fromJson(Map<String, dynamic> json) {
+    final rawItem = json['item'];
+    if (rawItem is! Map<String, dynamic>) return null;
+    return HistoryEntry(
+      item: MediaItem.fromJson(rawItem),
+      playedAt: DateTime.tryParse((json['playedAt'] as String?) ?? '') ??
+          DateTime.now(),
+      positionSeconds: (json['positionSeconds'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 /// Direct playable & downloadable streams resolved for a YouTube video.
 @immutable
 class FallbackStream {
@@ -506,6 +553,7 @@ class DownloadTask {
     required this.streamUrl,
     required this.fileName,
     required this.status,
+    this.folderName,
   });
 
   final String id;
@@ -516,6 +564,7 @@ class DownloadTask {
   final String streamUrl;
   final String fileName;
   final DownloadStatus status;
+  final String? folderName;
 
   DownloadTask copyWith({
     ContentType? contentType,
@@ -530,6 +579,7 @@ class DownloadTask {
       streamUrl: streamUrl,
       fileName: fileName,
       status: status ?? this.status,
+      folderName: folderName,
     );
   }
 
@@ -547,6 +597,7 @@ class DownloadTask {
         'qualityLabel': qualityLabel,
         'streamUrl': streamUrl,
         'fileName': fileName,
+        'folderName': folderName,
         'localPath': localPath,
         'totalBytes': totalBytes,
         'completedAt': completedAt.toIso8601String(),
@@ -570,6 +621,7 @@ class DownloadTask {
       qualityLabel: (json['qualityLabel'] as String?) ?? '',
       streamUrl: (json['streamUrl'] as String?) ?? '',
       fileName: (json['fileName'] as String?) ?? '',
+      folderName: json['folderName'] as String?,
       status: DownloadCompleted(
         localPath: (json['localPath'] as String?) ?? '',
         totalBytes: (json['totalBytes'] as num?)?.toInt() ?? 0,

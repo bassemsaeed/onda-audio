@@ -320,6 +320,7 @@ class NativeChannelBridge {
     required String streamUrl,
     required String fileName,
     required ContentType category,
+    String? folderName,
   }) async {
     try {
       return await _downloadChannel.invokeMethod<String>(
@@ -329,6 +330,27 @@ class NativeChannelBridge {
           'streamUrl': streamUrl,
           'fileName': fileName,
           'category': category.name,
+          if (folderName != null && folderName.trim().isNotEmpty)
+            'folderName': folderName.trim(),
+        },
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<String?> writePlaylistManifest({
+    required String folderName,
+    required List<Map<String, String>> entries,
+  }) async {
+    try {
+      return await _downloadChannel.invokeMethod<String>(
+        'writePlaylistManifest',
+        <String, dynamic>{
+          'folderName': folderName,
+          'entries': entries,
         },
       );
     } on MissingPluginException {

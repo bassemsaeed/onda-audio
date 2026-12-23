@@ -8,55 +8,86 @@ import 'package:path_provider/path_provider.dart';
 import '../../settings/domain/app_settings.dart';
 import '../domain/media_models.dart';
 
-/// Lightweight, atomic JSON store for persisting user Lists, Bookmarks,
-/// Recent Searches, Resume Positions, and completed Vault downloads.
+/// Atomic, race-condition-free JSON store for persisting user Lists, Bookmarks,
+/// Watch History, Recent Searches, Resume Positions, Settings & Vault downloads.
+///
+/// Critical fixes over v1.4.x:
+/// - Uses an actual in-flight `_loadFuture` instead of setting `_loaded = true`
+///   before async disk read finished (which previously caused lists to load empty
+///   and get overwritten by `saveResumePositions()` when playing a video!).
+/// - Always awaits `ensureLoaded()` inside `_persist()` before touching `_cache`.
+/// - Keeps an atomic `.bak` backup copy and recovers automatically if primary JSON
+///   is ever corrupted or truncated.
 class OndaLocalStore {
   OndaLocalStore();
 
   static const _fileName = 'onda_state_v1.json';
+  static const _backupFileName = 'onda_state_v1.json.bak';
+
   Map<String, dynamic> _cache = {};
-  bool _loaded = false;
+  Future<void>? _loadFuture;
   Future<void>? _writeChain;
 
-  Future<File?> _resolveFile() async {
+  Future<File?> _resolveFile([String name = _fileName]) async {
     try {
       final dir = await getApplicationSupportDirectory();
       if (!await dir.exists()) {
         await dir.create(recursive: true);
       }
-      return File('${dir.path}/$_fileName');
+      return File('${dir.path}/$name');
     } catch (_) {
       return null;
     }
   }
 
-  Future<void> ensureLoaded() async {
-    if (_loaded) return;
-    _loaded = true;
-    try {
-      final file = await _resolveFile();
-      if (file == null || !await file.exists()) return;
-      final raw = await file.readAsString();
-      if (raw.trim().isEmpty) return;
-      final decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) {
-        _cache = decoded;
-      }
-    } catch (e) {
-      debugPrint('OndaLocalStore load skipped: $e');
-      _cache = {};
+  Future<void> ensureLoaded() {
+    return _loadFuture ??= _performLoad();
+  }
+
+  Future<void> _performLoad() async {
+    final loaded = await _tryReadJson(_fileName) ??
+        await _tryReadJson(_backupFileName);
+    if (loaded != null) {
+      _cache = loaded;
     }
   }
 
-  Future<void> _persist(String key, dynamic value) {
+  Future<Map<String, dynamic>?> _tryReadJson(String name) async {
+    try {
+      final file = await _resolveFile(name);
+      if (file == null || !await file.exists()) return null;
+      final raw = await file.readAsString();
+      if (raw.trim().isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return decoded;
+      }
+      return null;
+    } catch (e) {
+      debugPrint('OndaLocalStore read failed for $name: $e');
+      return null;
+    }
+  }
+
+  Future<void> _persist(String key, dynamic value) async {
+    // Guarantee disk state is loaded BEFORE mutating/writing _cache!
+    await ensureLoaded();
     _cache[key] = value;
+    final snapshot = jsonEncode(_cache);
+
     // Serialize writes so concurrent mutations never race or truncate the file.
     final next = (_writeChain ?? Future<void>.value()).then((_) async {
       try {
-        final file = await _resolveFile();
+        final file = await _resolveFile(_fileName);
         if (file == null) return;
+        final bak = await _resolveFile(_backupFileName);
         final tmp = File('${file.path}.tmp');
-        await tmp.writeAsString(jsonEncode(_cache), flush: true);
+        await tmp.writeAsString(snapshot, flush: true);
+        if (bak != null && await file.exists()) {
+          try {
+            await file.copy(bak.path);
+          } catch (_) {}
+        }
         await tmp.rename(file.path);
       } catch (e) {
         debugPrint('OndaLocalStore save skipped: $e');
@@ -94,6 +125,22 @@ class OndaLocalStore {
   Future<void> saveBookmarks(List<AudioBookmark> bookmarks) => _persist(
         'bookmarks',
         bookmarks.map((b) => b.toJson()).toList(growable: false),
+      );
+
+  Future<List<HistoryEntry>?> loadHistory() async {
+    await ensureLoaded();
+    final raw = _cache['history'];
+    if (raw is! List<dynamic>) return null;
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(HistoryEntry.fromJson)
+        .whereType<HistoryEntry>()
+        .toList(growable: false);
+  }
+
+  Future<void> saveHistory(List<HistoryEntry> entries) => _persist(
+        'history',
+        entries.map((h) => h.toJson()).toList(growable: false),
       );
 
   Future<List<String>?> loadRecentSearches() async {
@@ -146,12 +193,17 @@ class OndaLocalStore {
       _persist('settings', settings.toJson());
 
   Future<void> clearAll() async {
+    await ensureLoaded();
     _cache = {};
     final next = (_writeChain ?? Future<void>.value()).then((_) async {
       try {
-        final file = await _resolveFile();
+        final file = await _resolveFile(_fileName);
         if (file != null && await file.exists()) {
           await file.delete();
+        }
+        final bak = await _resolveFile(_backupFileName);
+        if (bak != null && await bak.exists()) {
+          await bak.delete();
         }
       } catch (e) {
         debugPrint('OndaLocalStore clearAll skipped: $e');

@@ -354,13 +354,21 @@ class MainActivity : FlutterActivity() {
                     val streamUrl = call.argument<String>("streamUrl") ?: ""
                     val fileName = call.argument<String>("fileName") ?: "media.m4a"
                     val category = call.argument<String>("category") ?: "video"
+                    val folderName = call.argument<String>("folderName")
                     val localPath = downloadEngine.startDownload(
                         downloadId = downloadId,
                         streamUrl = streamUrl,
                         fileName = fileName,
                         category = category,
+                        folderName = folderName,
                     )
                     result.success(localPath)
+                }
+
+                "writePlaylistManifest" -> {
+                    val folderName = call.argument<String>("folderName") ?: "playlist"
+                    val entries = call.argument<List<Map<String, String>>>("entries") ?: emptyList()
+                    result.success(downloadEngine.writePlaylistManifest(folderName, entries))
                 }
 
                 "pause" -> {

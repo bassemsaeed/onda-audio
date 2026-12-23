@@ -38,22 +38,22 @@ jobs:
         run: |
           cd build/app/outputs/flutter-apk
           ls -lh
-          cp app-arm64-v8a-release.apk onda-v1.4.2-arm64-v8a.apk
-          cp app-armeabi-v7a-release.apk onda-v1.4.2-armeabi-v7a.apk
-          cp app-x86_64-release.apk onda-v1.4.2-x86_64.apk
+          cp app-arm64-v8a-release.apk onda-v1.5.0-arm64-v8a.apk
+          cp app-armeabi-v7a-release.apk onda-v1.5.0-armeabi-v7a.apk
+          cp app-x86_64-release.apk onda-v1.5.0-x86_64.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.4.2 >/dev/null 2>&1; then
-            gh release upload v1.4.2 \
-              build/app/outputs/flutter-apk/onda-v1.4.2-*.apk \
+          if gh release view v1.5.0 >/dev/null 2>&1; then
+            gh release upload v1.5.0 \
+              build/app/outputs/flutter-apk/onda-v1.5.0-*.apk \
               --clobber
           else
-            gh release create v1.4.2 \
-              build/app/outputs/flutter-apk/onda-v1.4.2-*.apk \
-              --title "Onda v1.4.2 — Butter-Smooth Transcript Sheet" \
-              --notes "Fixed TranscriptSheet UI lag on open and during playback: scoped Riverpod rebuilds so only the active cue index change triggers a list rebuild (instead of rebuilding the whole sheet 3x/sec), precomputed RTL flags & formatted timestamps, cached search filtering, switched initial open scroll to instant jumpTo so it never fights the sheet slide animation, isolated the list in a RepaintBoundary, tuned cacheExtent/addAutomaticKeepAlives, and removed per-row anti-aliased clipping on inactive cues. Nothing else changed." \
+            gh release create v1.5.0 \
+              build/app/outputs/flutter-apk/onda-v1.5.0-*.apk \
+              --title "Onda v1.5.0 — Persistent Lists, Folder Downloads & History" \
+              --notes "Fixed the critical persistence race where playing a video could wipe saved lists (OndaLocalStore now awaits an in-flight load Future before any read/write, merges early mutations, and keeps an atomic .bak backup). Added Download Full List as Folder (lists/<Name>/ with numbered Unicode/Arabic-safe filenames, atomic .part temp files, just-in-time stream resolution, skip-completed/live/duplicate handling, usable-space checks, cancellation, single-track failure tolerance, and ordered .m3u manifests), List Rename + confirmed Delete with Undo SnackBar, and Watch / Listening History with resume progress and JSON backup round-trip." \
               --latest
           fi

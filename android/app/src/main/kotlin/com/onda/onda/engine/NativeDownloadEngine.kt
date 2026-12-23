@@ -12,17 +12,20 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 
 /**
  * Native Kotlin Coroutines + OkHttp media download engine.
- * Preserves totalBytes on pause/error, handles HTTP 416 completed files cleanly,
- * matches extractor User-Agent headers, and guards all callbacks after release.
+ *
+ * Reliability features:
+ * - Writes to `.part` temp file and atomically renames on completion (no corrupt half-files)
+ * - Supports custom list subfolders (`<root>/lists/<SafeUnicodeFolderName>/`) preserving Arabic names
+ * - Path-traversal-safe filename & folder sanitization with fallback to app-private storage
+ * - Generates `.m3u` playlist manifests inside downloaded list folders
+ * - Preserves totalBytes on pause/error, handles HTTP 416 completed files cleanly
  */
 class NativeDownloadEngine(
     private val context: Context,
@@ -52,10 +55,10 @@ class NativeDownloadEngine(
         val base = if (chosen != null && (chosen.exists() || chosen.mkdirs()) && chosen.canWrite()) {
             chosen
         } else {
-            val musicDir = android.os.Environment.getExternalStoragePublicDirectory(
+            val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(
                 android.os.Environment.DIRECTORY_DOWNLOADS,
             )
-            val ondaPublic = File(musicDir, "Onda")
+            val ondaPublic = File(downloadsDir, "Onda")
             if ((ondaPublic.exists() || ondaPublic.mkdirs()) && ondaPublic.canWrite()) {
                 ondaPublic
             } else {
@@ -105,17 +108,40 @@ class NativeDownloadEngine(
         streamUrl: String,
         fileName: String,
         category: String,
+        folderName: String? = null,
     ): String {
-        val targetFile = resolveTargetFile(category = category, fileName = fileName)
+        val targetFile = resolveTargetFile(
+            category = category,
+            fileName = fileName,
+            folderName = folderName,
+        )
+        val partFile = File(targetFile.parentFile, "${targetFile.name}.part")
 
         activeJobs.remove(downloadId)?.cancel()
+
+        // If the final file already exists and is non-empty, report completed immediately!
+        if (targetFile.exists() && targetFile.length() > 0L) {
+            val size = targetFile.length()
+            mainHandler.post {
+                emitProgress(
+                    downloadId = downloadId,
+                    status = "completed",
+                    downloadedBytes = size,
+                    totalBytes = size,
+                    speedBytesPerSec = 0L,
+                    localPath = targetFile.absolutePath,
+                )
+            }
+            return targetFile.absolutePath
+        }
+
         val job = scope.launch {
             var resolvedTotal = knownTotals[downloadId] ?: 0L
             try {
-                val existingBytes = if (targetFile.exists()) targetFile.length() else 0L
+                val existingBytes = if (partFile.exists()) partFile.length() else 0L
                 val requestBuilder = Request.Builder()
                     .url(streamUrl)
-                    .addHeader("User-Agent", OndaOkHttpDownloader.USER_AGENT)
+                    .addHeader("User-Agent", OndaHttpClient.USER_AGENT)
 
                 if (existingBytes > 0L) {
                     requestBuilder.addHeader("Range", "bytes=$existingBytes-")
@@ -123,6 +149,7 @@ class NativeDownloadEngine(
 
                 client.newCall(requestBuilder.build()).execute().use { response ->
                     if (response.code == 416 && existingBytes > 0L) {
+                        finalizePartFile(partFile, targetFile)
                         emitProgress(
                             downloadId = downloadId,
                             status = "completed",
@@ -157,13 +184,28 @@ class NativeDownloadEngine(
                     }
                     if (resolvedTotal > 0L) {
                         knownTotals[downloadId] = resolvedTotal
+                        val bytesNeeded = (resolvedTotal - existingBytes).coerceAtLeast(0L) + (2L * 1024L * 1024L)
+                        val usable = runCatching { targetFile.parentFile?.usableSpace ?: Long.MAX_VALUE }
+                            .getOrDefault(Long.MAX_VALUE)
+                        if (usable in 1 until bytesNeeded) {
+                            emitProgress(
+                                downloadId = downloadId,
+                                status = "failed",
+                                downloadedBytes = existingBytes,
+                                totalBytes = resolvedTotal,
+                                speedBytesPerSec = 0L,
+                                localPath = targetFile.absolutePath,
+                                error = "Not enough storage space",
+                            )
+                            return@launch
+                        }
                     }
 
                     var downloaded = if (isResumed) existingBytes else 0L
                     var lastEmitTime = System.currentTimeMillis()
                     var bytesSinceLastEmit = 0L
 
-                    FileOutputStream(targetFile, isResumed).use { output ->
+                    FileOutputStream(partFile, isResumed).use { output ->
                         val buffer = ByteArray(32 * 1024)
                         body.byteStream().use { input ->
                             while (isActive) {
@@ -190,15 +232,30 @@ class NativeDownloadEngine(
                                 }
                             }
                         }
+                        output.flush()
                     }
 
                     if (isActive) {
+                        val finalSize = if (resolvedTotal > 0L) resolvedTotal else downloaded
+                        if (downloaded <= 0L) {
+                            emitProgress(
+                                downloadId = downloadId,
+                                status = "failed",
+                                downloadedBytes = 0L,
+                                totalBytes = finalSize,
+                                speedBytesPerSec = 0L,
+                                localPath = targetFile.absolutePath,
+                                error = "Empty file received",
+                            )
+                            return@launch
+                        }
+                        finalizePartFile(partFile, targetFile)
                         knownTotals.remove(downloadId)
                         emitProgress(
                             downloadId = downloadId,
                             status = "completed",
                             downloadedBytes = downloaded,
-                            totalBytes = if (resolvedTotal > 0L) resolvedTotal else downloaded,
+                            totalBytes = finalSize,
                             speedBytesPerSec = 0L,
                             localPath = targetFile.absolutePath,
                         )
@@ -208,7 +265,7 @@ class NativeDownloadEngine(
                 emitProgress(
                     downloadId = downloadId,
                     status = "paused",
-                    downloadedBytes = if (targetFile.exists()) targetFile.length() else 0L,
+                    downloadedBytes = if (partFile.exists()) partFile.length() else 0L,
                     totalBytes = resolvedTotal,
                     speedBytesPerSec = 0L,
                     localPath = targetFile.absolutePath,
@@ -217,7 +274,7 @@ class NativeDownloadEngine(
                 emitProgress(
                     downloadId = downloadId,
                     status = "failed",
-                    downloadedBytes = if (targetFile.exists()) targetFile.length() else 0L,
+                    downloadedBytes = if (partFile.exists()) partFile.length() else 0L,
                     totalBytes = resolvedTotal,
                     speedBytesPerSec = 0L,
                     localPath = targetFile.absolutePath,
@@ -232,6 +289,33 @@ class NativeDownloadEngine(
         return targetFile.absolutePath
     }
 
+    /** Writes a standard `.m3u` playlist manifest atomically inside a downloaded list folder. */
+    fun writePlaylistManifest(folderName: String, entries: List<Map<String, String>>): String? {
+        return runCatching {
+            val dir = resolveListFolder(folderName)
+            val safeName = sanitizeFolderName(folderName)
+            val m3uFile = File(dir, "$safeName.m3u")
+            val tmpFile = File(dir, "$safeName.m3u.tmp")
+            val content = buildString {
+                appendLine("#EXTM3U")
+                for (entry in entries) {
+                    val rawFile = entry["fileName"].orEmpty()
+                    if (rawFile.isBlank()) continue
+                    val safeFile = sanitizeFileName(rawFile)
+                    val safeTitle = entry["title"].orEmpty()
+                        .replace(Regex("[\\r\\n]+"), " ")
+                        .trim()
+                    val dur = entry["durationSeconds"]?.toIntOrNull() ?: -1
+                    appendLine("#EXTINF:$dur,$safeTitle")
+                    appendLine(safeFile)
+                }
+            }
+            tmpFile.writeText(content, Charsets.UTF_8)
+            finalizePartFile(tmpFile, m3uFile)
+            m3uFile.absolutePath
+        }.getOrNull()
+    }
+
     fun pauseDownload(downloadId: String) {
         activeJobs.remove(downloadId)?.cancel()
     }
@@ -241,6 +325,8 @@ class NativeDownloadEngine(
         knownTotals.remove(downloadId)
         if (localPath.isNullOrBlank()) return true
         val file = File(localPath)
+        val part = File(file.parentFile, "${file.name}.part")
+        if (part.exists()) runCatching { part.delete() }
         return !file.exists() || file.delete()
     }
 
@@ -261,18 +347,73 @@ class NativeDownloadEngine(
         eventSink = null
     }
 
-    private fun resolveTargetFile(category: String, fileName: String): File {
-        val safeCategory = category.replace(Regex("[^a-zA-Z0-9_-]"), "").ifEmpty { "general" }
-        val safeFileName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .trimStart('.')
-            .ifEmpty { "onda_media.m4a" }
-            .take(120)
-        val root = getEffectiveDownloadDir()
-        val baseDir = if (autoSubfolders) File(root, safeCategory) else root
-        if (!baseDir.exists()) {
-            baseDir.mkdirs()
+    private fun finalizePartFile(partFile: File, targetFile: File) {
+        if (!partFile.exists()) return
+        if (targetFile.exists()) targetFile.delete()
+        if (!partFile.renameTo(targetFile)) {
+            partFile.copyTo(targetFile, overwrite = true)
+            partFile.delete()
         }
+    }
+
+    private fun resolveListFolder(folderName: String): File {
+        val safeFolder = sanitizeFolderName(folderName)
+        val root = getEffectiveDownloadDir()
+        val candidate = File(File(root, "lists"), safeFolder)
+        if ((candidate.exists() || candidate.mkdirs()) && candidate.canWrite()) {
+            return candidate
+        }
+        val fallback = File(File(context.getExternalFilesDir(null) ?: context.filesDir, "Onda/lists"), safeFolder)
+        if (!fallback.exists()) fallback.mkdirs()
+        return fallback
+    }
+
+    private fun resolveTargetFile(
+        category: String,
+        fileName: String,
+        folderName: String? = null,
+    ): File {
+        val baseDir = if (!folderName.isNullOrBlank()) {
+            resolveListFolder(folderName)
+        } else {
+            val safeCategory = category.replace(Regex("[^a-zA-Z0-9_-]"), "").ifEmpty { "general" }
+            val root = getEffectiveDownloadDir()
+            val dir = if (autoSubfolders) File(root, safeCategory) else root
+            if (!dir.exists()) dir.mkdirs()
+            dir
+        }
+
+        val safeFileName = sanitizeFileName(fileName)
         return File(baseDir, safeFileName)
+    }
+
+    /** Preserves Unicode/Arabic letters while blocking path traversal & reserved chars. */
+    private fun sanitizeFolderName(raw: String): String {
+        val cleaned = raw
+            .replace("..", "")
+            .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trim('.', ' ')
+            .take(60)
+        return cleaned.ifEmpty { "playlist" }
+    }
+
+    private fun sanitizeFileName(raw: String): String {
+        val dot = raw.lastIndexOf('.')
+        val ext = if (dot in 1 until raw.length - 1) {
+            raw.substring(dot + 1).replace(Regex("[^a-zA-Z0-9]"), "").take(8)
+        } else {
+            "m4a"
+        }
+        val stem = (if (dot > 0) raw.substring(0, dot) else raw)
+            .replace("..", "")
+            .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
+            .replace(Regex("\\s+"), "_")
+            .trim('.', '_', ' ')
+            .take(110)
+            .ifEmpty { "onda_media" }
+        return "$stem.$ext"
     }
 
     private fun emitProgress(

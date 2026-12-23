@@ -8,6 +8,8 @@ import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/content_type_pill.dart';
 import '../../../../core/widgets/expressive_widgets.dart';
 import '../../../../core/widgets/media_artwork.dart';
+import '../../../settings/domain/app_settings.dart';
+import '../../../settings/presentation/providers/settings_provider.dart';
 import '../../../settings/presentation/screens/settings_screen.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
@@ -23,6 +25,8 @@ class LibraryScreen extends ConsumerWidget {
     final text = Theme.of(context).textTheme;
     final lists = ref.watch(mediaListsProvider);
     final bookmarks = ref.watch(bookmarksProvider);
+    final history = ref.watch(watchHistoryProvider);
+    final batch = ref.watch(listBatchProvider);
 
     final pinned = lists.where((l) => l.pinned).toList(growable: false);
 
@@ -67,6 +71,51 @@ class LibraryScreen extends ConsumerWidget {
                 ),
               ),
             ),
+
+            // Active / Recent Full-List Folder Download Banner
+            if (batch != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                  child: _ListBatchBanner(batch: batch),
+                ),
+              ),
+
+            // Watch / Listening History Rail
+            if (history.isNotEmpty) ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 12, 10),
+                  child: Row(
+                    children: [
+                      Text('History', style: text.titleLarge),
+                      const SizedBox(width: 8),
+                      Text('${history.length}', style: text.labelMedium),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: () => _confirmClearHistory(context, ref),
+                        child: const Text('Clear'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 112,
+                  child: ListView.separated(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    itemCount: history.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 10),
+                    itemBuilder: (context, index) =>
+                        _HistoryCard(entry: history[index]),
+                  ),
+                ),
+              ),
+              const SliverToBoxAdapter(child: SizedBox(height: 26)),
+            ],
 
             // Pinned Lists Tonal Bento Grid
             if (pinned.isNotEmpty) ...[
@@ -175,6 +224,32 @@ class LibraryScreen extends ConsumerWidget {
       useSafeArea: true,
       builder: (_) => const _CreateListSheet(),
     );
+  }
+
+  Future<void> _confirmClearHistory(BuildContext context, WidgetRef ref) async {
+    HapticFeedback.lightImpact();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear history?'),
+        content: const Text(
+          'Your saved lists and downloads will not be affected.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Clear'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      ref.read(watchHistoryProvider.notifier).clearAll();
+    }
   }
 }
 
@@ -490,6 +565,16 @@ class _ListDetailSheet extends ConsumerWidget {
                     ),
                   ),
                   IconButton.filledTonal(
+                    tooltip: 'Rename List',
+                    onPressed: () => _showRenameListDialog(context, ref, list),
+                    style: IconButton.styleFrom(
+                      backgroundColor: scheme.surfaceContainer,
+                      foregroundColor: c.inkMuted,
+                    ),
+                    icon: const Icon(LucideIcons.pencil, size: 17),
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton.filledTonal(
                     tooltip: list.pinned ? 'Unpin' : 'Pin',
                     onPressed: () {
                       HapticFeedback.selectionClick();
@@ -510,13 +595,7 @@ class _ListDetailSheet extends ConsumerWidget {
                   const SizedBox(width: 6),
                   IconButton.filledTonal(
                     tooltip: 'Delete List',
-                    onPressed: () {
-                      HapticFeedback.mediumImpact();
-                      ref
-                          .read(mediaListsProvider.notifier)
-                          .deleteList(list.id);
-                      Navigator.of(context).pop();
-                    },
+                    onPressed: () => _confirmDeleteList(context, ref, list),
                     style: IconButton.styleFrom(
                       backgroundColor: c.destructiveSoft,
                       foregroundColor: c.destructive,
@@ -529,20 +608,42 @@ class _ListDetailSheet extends ConsumerWidget {
             if (list.items.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: FilledButton.icon(
-                    onPressed: () {
-                      HapticFeedback.mediumImpact();
-                      ref
-                          .read(audioPlayerProvider.notifier)
-                          .playList(list.items);
-                      Navigator.of(context).pop();
-                    },
-                    icon: const Icon(LucideIcons.play, size: 18),
-                    label: const Text('Play All Audio'),
-                  ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 50,
+                        child: FilledButton.icon(
+                          onPressed: () {
+                            HapticFeedback.mediumImpact();
+                            ref
+                                .read(audioPlayerProvider.notifier)
+                                .playList(list.items);
+                            Navigator.of(context).pop();
+                          },
+                          icon: const Icon(LucideIcons.play, size: 18),
+                          label: const Text('Play All Audio'),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    SizedBox(
+                      height: 50,
+                      child: FilledButton.tonalIcon(
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          showModalBottomSheet<void>(
+                            context: context,
+                            isScrollControlled: true,
+                            useSafeArea: true,
+                            builder: (_) => _DownloadListSheet(list: list),
+                          );
+                        },
+                        icon: const Icon(LucideIcons.folderDown, size: 18),
+                        label: const Text('Folder'),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             Expanded(
@@ -736,3 +837,523 @@ class _CreateListSheetState extends ConsumerState<_CreateListSheet> {
     );
   }
 }
+
+Future<void> _showRenameListDialog(
+  BuildContext context,
+  WidgetRef ref,
+  MediaList list,
+) async {
+  HapticFeedback.lightImpact();
+  final controller = TextEditingController(text: list.name);
+  final nextName = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Rename list'),
+      content: TextField(
+        controller: controller,
+        autofocus: true,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (v) => Navigator.of(ctx).pop(v),
+        decoration: const InputDecoration(hintText: 'List name'),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(controller.text),
+          child: const Text('Save'),
+        ),
+      ],
+    ),
+  );
+  controller.dispose();
+  if (nextName != null && nextName.trim().isNotEmpty) {
+    ref.read(mediaListsProvider.notifier).renameList(list.id, nextName);
+  }
+}
+
+Future<void> _confirmDeleteList(
+  BuildContext context,
+  WidgetRef ref,
+  MediaList list,
+) async {
+  HapticFeedback.mediumImpact();
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('Delete "${list.name}"?'),
+      content: Text(
+        list.items.isEmpty
+            ? 'This empty list will be removed.'
+            : 'Removes this list from Library (${list.items.length} tracks). Downloaded files stay safe in Vault.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text('Delete'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return;
+  final listsNotifier = ref.read(mediaListsProvider.notifier);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  listsNotifier.deleteList(list.id);
+  Navigator.of(context).pop();
+  messenger?.showSnackBar(
+    SnackBar(
+      content: Text('Deleted "${list.name}"'),
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => listsNotifier.restoreList(list),
+      ),
+    ),
+  );
+}
+
+class _ListBatchBanner extends ConsumerWidget {
+  const _ListBatchBanner({required this.batch});
+
+  final ListBatchProgress batch;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final savedCount = batch.completed + batch.skipped;
+    final subtitle = batch.failed > 0
+        ? '$savedCount / ${batch.total} saved · ${batch.failed} failed'
+        : '$savedCount / ${batch.total} saved';
+
+    return Material(
+      color: scheme.secondaryContainer.withValues(alpha: 0.72),
+      borderRadius: BorderRadius.circular(24),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 10, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  batch.isRunning
+                      ? LucideIcons.folderDown
+                      : (batch.cancelled
+                          ? LucideIcons.circleStop
+                          : LucideIcons.folderCheck),
+                  size: 18,
+                  color: scheme.onSecondaryContainer,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    batch.listName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: text.titleSmall?.copyWith(
+                      color: scheme.onSecondaryContainer,
+                    ),
+                  ),
+                ),
+                if (batch.isRunning)
+                  TextButton(
+                    onPressed: () {
+                      HapticFeedback.mediumImpact();
+                      ref.read(downloadsProvider.notifier).cancelListBatch();
+                    },
+                    child: const Text('Cancel'),
+                  )
+                else
+                  IconButton(
+                    tooltip: 'Dismiss',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () =>
+                        ref.read(listBatchProvider.notifier).clear(),
+                    icon: Icon(
+                      LucideIcons.x,
+                      size: 16,
+                      color: scheme.onSecondaryContainer,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: batch.isRunning ? batch.progress : 1.0,
+                minHeight: 6,
+                backgroundColor: c.canvas.withValues(alpha: 0.25),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '$subtitle · ${batch.targetFolder}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text.labelSmall?.copyWith(
+                color: scheme.onSecondaryContainer,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              batch.currentTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodySmall?.copyWith(
+                color: scheme.onSecondaryContainer.withValues(alpha: 0.8),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HistoryCard extends ConsumerWidget {
+  const _HistoryCard({required this.entry});
+
+  final HistoryEntry entry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+
+    return SizedBox(
+      width: 248,
+      child: Material(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(22),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            HapticFeedback.lightImpact();
+            ref.read(audioPlayerProvider.notifier).playLiveAudio(
+                  entry.item,
+                  startAt: entry.positionSeconds > 0
+                      ? Duration(seconds: entry.positionSeconds)
+                      : null,
+                );
+          },
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 6, 12),
+            child: Column(
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      MediaArtwork(
+                        url: entry.item.thumbnailUrl,
+                        contentType: entry.item.contentType,
+                        seed: entry.item.accentSeed,
+                        width: 56,
+                        height: 56,
+                        borderRadius: 14,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              entry.item.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.titleSmall,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${entry.item.channel} · ${_formatRelativeTime(entry.playedAt)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.labelSmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Remove from history',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          ref
+                              .read(watchHistoryProvider.notifier)
+                              .remove(entry.item.id);
+                        },
+                        icon: Icon(
+                          LucideIcons.x,
+                          size: 15,
+                          color: c.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (entry.progress > 0.01) ...[
+                  const SizedBox(height: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: entry.progress,
+                        minHeight: 3,
+                        backgroundColor: scheme.surfaceContainerHighest,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DownloadListSheet extends ConsumerStatefulWidget {
+  const _DownloadListSheet({required this.list});
+
+  final MediaList list;
+
+  @override
+  ConsumerState<_DownloadListSheet> createState() => _DownloadListSheetState();
+}
+
+class _DownloadListSheetState extends ConsumerState<_DownloadListSheet> {
+  late DownloadFormat _format;
+  late AudioQualityPref _audioQuality;
+  late VideoQualityPref _videoQuality;
+
+  @override
+  void initState() {
+    super.initState();
+    final settings = ref.read(settingsProvider);
+    _format = settings.defaultDownloadFormat;
+    _audioQuality = settings.defaultAudioQuality;
+    _videoQuality = settings.defaultVideoQuality;
+  }
+
+  int _estimateBytes(List<MediaItem> items) {
+    final bytesPerSecond = switch (_format) {
+      DownloadFormat.audio => switch (_audioQuality) {
+          AudioQualityPref.highest => 20 * 1024,
+          AudioQualityPref.balanced => 16 * 1024,
+          AudioQualityPref.voiceSaver => 8 * 1024,
+        },
+      DownloadFormat.video => switch (_videoQuality) {
+          VideoQualityPref.p1080 => 250 * 1024,
+          VideoQualityPref.p720 => 125 * 1024,
+          VideoQualityPref.p360 => 52 * 1024,
+        },
+    };
+    var total = 0;
+    for (final item in items) {
+      total += item.durationSeconds.clamp(60, 36000) * bytesPerSecond;
+    }
+    return total;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final folderName =
+        widget.list.name.trim().isEmpty ? 'playlist' : widget.list.name.trim();
+
+    final seen = <String>{};
+    final uniqueItems = <MediaItem>[];
+    for (final item in widget.list.items) {
+      if (item.id.trim().isEmpty || !seen.add(item.id)) continue;
+      uniqueItems.add(item);
+    }
+
+    final liveCount = uniqueItems.where((i) => i.isLive).length;
+    final downloads = ref.watch(downloadsProvider);
+    final completedIds = downloads
+        .where((t) =>
+            t.format == _format &&
+            t.folderName == folderName &&
+            switch (t.status) {
+              DownloadCompleted(:final localPath) => localPath.isNotEmpty,
+              _ => false,
+            })
+        .map((t) => t.item.id)
+        .toSet();
+    final alreadyDoneCount =
+        uniqueItems.where((i) => completedIds.contains(i.id)).length;
+    final pendingItems = uniqueItems
+        .where((i) => !i.isLive && !completedIds.contains(i.id))
+        .toList(growable: false);
+    final estimatedBytes = _estimateBytes(pendingItems);
+
+    final telemetry = ref.watch(storageTelemetryProvider).value;
+    final freeBytes = telemetry?.freeBytes ?? 0;
+    final lowSpace = freeBytes > 0 && estimatedBytes > freeBytes;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        0,
+        20,
+        MediaQuery.viewInsetsOf(context).bottom + 24,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Download list as folder', style: text.titleLarge),
+          const SizedBox(height: 4),
+          Text(
+            'Downloads/Onda/lists/$folderName',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: text.labelSmall?.copyWith(color: scheme.primary),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<DownloadFormat>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
+                  value: DownloadFormat.audio,
+                  icon: Icon(LucideIcons.headphones, size: 16),
+                  label: Text('Audio'),
+                ),
+                ButtonSegment(
+                  value: DownloadFormat.video,
+                  icon: Icon(LucideIcons.video, size: 16),
+                  label: Text('Video'),
+                ),
+              ],
+              selected: {_format},
+              onSelectionChanged: (s) {
+                HapticFeedback.selectionClick();
+                setState(() => _format = s.first);
+              },
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (_format == DownloadFormat.audio)
+            Wrap(
+              spacing: 8,
+              children: AudioQualityPref.values.map((q) {
+                return ChoiceChip(
+                  label: Text(q.label),
+                  selected: _audioQuality == q,
+                  onSelected: (_) {
+                    HapticFeedback.selectionClick();
+                    setState(() => _audioQuality = q);
+                  },
+                );
+              }).toList(growable: false),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              children: VideoQualityPref.values.map((q) {
+                return ChoiceChip(
+                  label: Text(q.label),
+                  selected: _videoQuality == q,
+                  onSelected: (_) {
+                    HapticFeedback.selectionClick();
+                    setState(() => _videoQuality = q);
+                  },
+                );
+              }).toList(growable: false),
+            ),
+          const SizedBox(height: 16),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainer,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${uniqueItems.length} tracks · ~${OndaFormatters.bytes(estimatedBytes)}',
+                  style: text.titleSmall,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  [
+                    if (alreadyDoneCount > 0) '$alreadyDoneCount already saved (skip)',
+                    if (liveCount > 0) '$liveCount live (skip)',
+                    'Saves numbered files + .m3u playlist',
+                  ].join(' · '),
+                  style: text.labelSmall,
+                ),
+                if (freeBytes > 0) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    lowSpace
+                        ? 'Low space: ${OndaFormatters.bytes(freeBytes)} free'
+                        : '${OndaFormatters.bytes(freeBytes)} free on device',
+                    style: text.labelSmall?.copyWith(
+                      color: lowSpace ? c.destructive : c.inkMuted,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: FilledButton.icon(
+              onPressed: pendingItems.isEmpty
+                  ? null
+                  : () {
+                      HapticFeedback.mediumImpact();
+                      ref.read(downloadsProvider.notifier).downloadListAsFolder(
+                            list: widget.list,
+                            format: _format,
+                            audioQuality: _audioQuality,
+                            videoQuality: _videoQuality,
+                          );
+                      final nav = Navigator.of(context);
+                      nav.pop();
+                      if (nav.canPop()) nav.pop();
+                    },
+              icon: const Icon(LucideIcons.folderDown, size: 18),
+              label: Text(
+                pendingItems.isEmpty
+                    ? 'Already Downloaded'
+                    : 'Download ${pendingItems.length} Tracks',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _formatRelativeTime(DateTime time) {
+  final diff = DateTime.now().difference(time);
+  if (diff.inSeconds < 60) return 'Just now';
+  if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+  if (diff.inHours < 24) return '${diff.inHours}h ago';
+  if (diff.inDays < 7) return '${diff.inDays}d ago';
+  return '${time.day}/${time.month}';
+}
+
