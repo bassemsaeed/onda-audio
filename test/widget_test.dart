@@ -244,6 +244,10 @@ class _FakeNativeBridge extends NativeChannelBridge {
   Future<String?> getPendingSharedUrl() async => null;
   @override
   Stream<String> incomingSharedUrls() => const Stream.empty();
+  String? lastDownloadVideoId;
+  String? lastMuxAudioUrl;
+  String? lastDownloadResolution;
+
   @override
   Future<String?> startDownload({
     required String downloadId,
@@ -251,10 +255,19 @@ class _FakeNativeBridge extends NativeChannelBridge {
     required String fileName,
     required ContentType category,
     String? folderName,
-  }) async =>
-      folderName != null
-          ? '/data/onda/lists/$folderName/$fileName'
-          : '/data/onda/$fileName';
+    String? videoId,
+    DownloadFormat? format,
+    String? resolution,
+    int bitrateKbps = 0,
+    String? muxAudioUrl,
+  }) async {
+    lastDownloadVideoId = videoId;
+    lastMuxAudioUrl = muxAudioUrl;
+    lastDownloadResolution = resolution;
+    return folderName != null
+        ? '/data/onda/lists/$folderName/$fileName'
+        : '/data/onda/$fileName';
+  }
   @override
   Future<String?> writePlaylistManifest({
     required String folderName,
@@ -994,6 +1007,46 @@ void main() {
       expect(fakeBridge.lastAudioTrackKey, 'ar_dub');
       expect(container.read(audioPlayerProvider).activeAudioTrackKey, 'ar_dub');
     });
+
+    test('adaptive video download forwards muxAudioUrl & videoId on enqueue and resume',
+        () async {
+      final fakeBridge = _FakeNativeBridge();
+      final container = ProviderContainer(
+        overrides: [
+          localStoreProvider.overrideWithValue(_FakeLocalStore()),
+          nativeBridgeProvider.overrideWithValue(fakeBridge),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      const hdOption = StreamOption(
+        url: 'https://example.com/1080p_video_only.mp4',
+        format: DownloadFormat.video,
+        qualityLabel: '1080p MP4',
+        extension: 'mp4',
+        estimatedBytes: 120 * 1024 * 1024,
+        resolution: '1080p',
+        muxAudioUrl: 'https://example.com/orig_audio.m4a',
+      );
+      expect(hdOption.needsMux, isTrue);
+
+      final dl = container.read(downloadsProvider.notifier);
+      final id = await dl.enqueueDownload(
+        item: _fixtureItems.first,
+        option: hdOption,
+        contentType: ContentType.lecture,
+      );
+      expect(fakeBridge.lastDownloadVideoId, _fixtureItems.first.id);
+      expect(fakeBridge.lastDownloadResolution, '1080p');
+      expect(fakeBridge.lastMuxAudioUrl, 'https://example.com/orig_audio.m4a');
+
+      await dl.pause(id);
+      fakeBridge.lastDownloadVideoId = null;
+      fakeBridge.lastMuxAudioUrl = null;
+      await dl.resume(id);
+      expect(fakeBridge.lastDownloadVideoId, _fixtureItems.first.id);
+      expect(fakeBridge.lastMuxAudioUrl, 'https://example.com/orig_audio.m4a');
+    });
   });
 }
 
@@ -1074,6 +1127,11 @@ class _BatchFakeNativeBridge extends _FakeNativeBridge {
     required String fileName,
     required ContentType category,
     String? folderName,
+    String? videoId,
+    DownloadFormat? format,
+    String? resolution,
+    int bitrateKbps = 0,
+    String? muxAudioUrl,
   }) async {
     final path = '/data/onda/lists/${folderName ?? ''}/$fileName';
     scheduleMicrotask(() {

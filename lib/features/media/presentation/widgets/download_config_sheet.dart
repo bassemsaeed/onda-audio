@@ -267,6 +267,21 @@ class _DownloadConfigSheetState extends ConsumerState<DownloadConfigSheet> {
                   ),
                 ],
               )
+            else if (options.isEmpty)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainer,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Text(
+                  _format == DownloadFormat.video
+                      ? 'No compatible MP4 video streams available for this item.'
+                      : 'No audio streams available for this item.',
+                  style: text.bodyMedium?.copyWith(color: c.inkSecondary),
+                ),
+              )
             else
               Column(
                 children: List.generate(options.length, (index) {

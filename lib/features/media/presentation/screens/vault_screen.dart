@@ -462,8 +462,14 @@ class _ActiveTransferTile extends ConsumerWidget {
               ),
               const SizedBox(height: 10),
               LinearProgressIndicator(
-                value: progress > 0 ? progress : null,
-                color: isPausedOrFailed ? c.warning : c.live,
+                value: isPausedOrFailed
+                    ? progress
+                    : (progress > 0 ? progress : null),
+                color: switch (task.status) {
+                  DownloadFailed() => c.destructive,
+                  DownloadPaused() => c.warning,
+                  _ => c.live,
+                },
               ),
               const SizedBox(height: 10),
               Row(

@@ -347,30 +347,11 @@ class YoutubeExtractorEngine {
                 )
             }
 
-            val videoStreams = info.videoStreams
-                .filter { !it.content.isNullOrBlank() }
-                .sortedByDescending { parseResolutionHeight(it.resolution) }
-                .map { stream ->
-                    val height = parseResolutionHeight(stream.resolution)
-                    val approxBitrate = when {
-                        height >= 1080 -> 3200
-                        height >= 720 -> 1800
-                        height >= 480 -> 900
-                        else -> 500
-                    }
-                    val suffix = stream.format?.suffix ?: "mp4"
-                    mapOf(
-                        "url" to stream.content,
-                        "resolution" to (stream.resolution ?: "360p"),
-                        "format" to suffix,
-                        "mimeType" to (stream.format?.mimeType ?: "video/mp4"),
-                        "qualityLabel" to "${stream.resolution ?: "360p"} ${suffix.uppercase(Locale.US)}",
-                        "estimatedBytes" to estimateBytes(
-                            durationSeconds = durationSec,
-                            bitrateKbps = approxBitrate,
-                        ),
-                    )
-                }
+            val videoStreams = buildVideoDownloadOptions(
+                info = info,
+                audioPool = downloadPool,
+                durationSec = durationSec,
+            )
 
             // Build fallback list strictly from the same original-track pool FIRST so we never
             // accidentally fall back into an auto-dubbed Arabic/foreign track!
@@ -390,7 +371,7 @@ class YoutubeExtractorEngine {
             // Only add HLS/DASH/muxed if we don't have two original progressive streams, or as last-resort recovery.
             addCandidate(info.hlsUrl, "application/x-mpegURL")
             addCandidate(info.dashMpdUrl, "application/dash+xml")
-            videoStreams.lastOrNull()?.let { v ->
+            videoStreams.lastOrNull { (it["needsMux"] as? Boolean) != true }?.let { v ->
                 addCandidate(v["url"] as? String, (v["mimeType"] as? String) ?: "video/mp4")
             }
 
@@ -417,6 +398,156 @@ class YoutubeExtractorEngine {
                 "chapters" to chapters,
             )
         }
+
+    /** Force-refreshes signed YouTube URLs on HTTP 403/410 during downloads. */
+    suspend fun refreshDownloadUrls(
+        videoId: String,
+        format: String,
+        resolution: String? = null,
+        bitrateKbps: Int = 0,
+    ): Map<String, String>? = withContext(Dispatchers.IO) {
+        if (videoId.isBlank()) return@withContext null
+        val info = getOrFetchStreamInfo(videoId, forceRefresh = true)
+        val durationSec = info.duration.coerceAtLeast(0L)
+        val videoLang = info.languageInfo?.language?.lowercase(Locale.US)
+        val rawAudio = info.audioStreams.filter { !it.content.isNullOrBlank() }
+        val sortedAudio = sortAudioStreams(
+            raw = rawAudio,
+            saveData = OndaDataSaverConfig.dataSaverEnabled,
+            isVoiceHeavy = false,
+            preferM4a = true,
+            videoLang = videoLang,
+        )
+        val bestPriority = sortedAudio.firstOrNull()?.let { audioTrackPriority(it, videoLang) } ?: Int.MAX_VALUE
+        val originalAudioPool = sortedAudio.filter { audioTrackPriority(it, videoLang) == bestPriority }
+            .ifEmpty { sortedAudio }
+
+        if (format.equals("video", ignoreCase = true)) {
+            val options = buildVideoDownloadOptions(info, originalAudioPool, durationSec)
+            val targetH = parseResolutionHeight(resolution)
+            val match = if (targetH > 0) {
+                options.minByOrNull { abs(parseResolutionHeight(it["resolution"] as? String) - targetH) }
+            } else {
+                options.firstOrNull()
+            } ?: return@withContext null
+            return@withContext mapOf(
+                "url" to (match["url"] as? String).orEmpty(),
+                "muxAudioUrl" to (match["muxAudioUrl"] as? String).orEmpty(),
+                "muxAudioMimeType" to (match["muxAudioMimeType"] as? String).orEmpty(),
+            ).takeIf { it["url"]!!.isNotEmpty() }
+        }
+
+        val audioMatch = if (bitrateKbps > 0) {
+            originalAudioPool.minByOrNull { abs(it.averageBitrate - bitrateKbps) }
+        } else {
+            originalAudioPool.firstOrNull()
+        } ?: return@withContext null
+
+        mapOf("url" to audioMatch.content)
+    }
+
+    private fun buildVideoDownloadOptions(
+        info: StreamInfo,
+        audioPool: List<AudioStream>,
+        durationSec: Long,
+    ): List<Map<String, Any?>> {
+        val muxAudioM4a = audioPool.firstOrNull(::isM4aStream)
+        val muxAudioAny = muxAudioM4a ?: audioPool.firstOrNull()
+
+        // 1. Progressive muxed streams (e.g. 360p MP4 — usually empty on modern YouTube).
+        val muxedOptions = info.videoStreams
+            .filter { !it.content.isNullOrBlank() }
+            .groupBy { parseResolutionHeight(it.resolution) }
+            .filterKeys { it > 0 }
+            .mapValues { (height, list) ->
+                val best = list.sortedWith(
+                    compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> {
+                        val m = it.format?.mimeType?.lowercase(Locale.US).orEmpty()
+                        m.contains("mp4")
+                    }.thenByDescending { it.itagItem?.codec?.startsWith("avc") == true },
+                ).first()
+                val suffix = best.format?.suffix ?: "mp4"
+                val contentLen = best.itagItem?.contentLength ?: -1L
+                val approxBytes = if (contentLen > 0L) {
+                    contentLen
+                } else {
+                    estimateBytes(durationSec, approxVideoBitrateKbps(height))
+                }
+                mapOf<String, Any?>(
+                    "url" to best.content,
+                    "resolution" to (best.resolution ?: "${height}p"),
+                    "format" to suffix,
+                    "mimeType" to (best.format?.mimeType ?: "video/mp4"),
+                    "qualityLabel" to "${best.resolution ?: "${height}p"} ${suffix.uppercase(Locale.US)}",
+                    "estimatedBytes" to approxBytes,
+                    "needsMux" to false,
+                    "muxAudioUrl" to "",
+                    "muxAudioMimeType" to "",
+                )
+            }
+
+        // 2. Adaptive video-only streams (1080p, 720p, 480p, 360p...) paired with Original M4A/AAC
+        //    for lossless native Android MediaMuxer remuxing into universal MP4!
+        val adaptiveOptions = if (muxAudioAny == null) {
+            emptyMap()
+        } else {
+            val m4aPair = muxAudioM4a
+            info.videoOnlyStreams
+                .filter { !it.content.isNullOrBlank() }
+                .groupBy { parseResolutionHeight(it.resolution) }
+                .filterKeys { it in 144..2160 }
+                .mapNotNull { (height, list) ->
+                    // Strongly prefer H.264/AVC MP4 for 100% universal MediaMuxer + gallery compatibility.
+                    val h264Mp4 = list.filter {
+                        val codec = it.itagItem?.codec?.lowercase(Locale.US).orEmpty()
+                        val mime = it.format?.mimeType?.lowercase(Locale.US).orEmpty()
+                        (mime.contains("mp4") || it.format?.suffix.equals("mp4", ignoreCase = true)) &&
+                            (codec.startsWith("avc") || codec.isEmpty())
+                    }.maxByOrNull { it.itagItem?.bitrate ?: 0 }
+
+                    val pickedVideo = h264Mp4 ?: return@mapNotNull null
+                    val pairedAudio = m4aPair ?: return@mapNotNull null
+
+                    val vidLen = pickedVideo.itagItem?.contentLength ?: -1L
+                    val audLen = pairedAudio.itagItem?.contentLength ?: -1L
+                    val totalBytes = (if (vidLen > 0L) vidLen else estimateBytes(durationSec, approxVideoBitrateKbps(height))) +
+                        (if (audLen > 0L) audLen else estimateBytes(durationSec, pairedAudio.averageBitrate.coerceAtLeast(64)))
+
+                    height to mapOf<String, Any?>(
+                        "url" to pickedVideo.content,
+                        "resolution" to (pickedVideo.resolution ?: "${height}p"),
+                        "format" to "mp4",
+                        "mimeType" to "video/mp4",
+                        "qualityLabel" to "${pickedVideo.resolution ?: "${height}p"} MP4",
+                        "estimatedBytes" to totalBytes,
+                        "needsMux" to true,
+                        "muxAudioUrl" to pairedAudio.content,
+                        "muxAudioMimeType" to (pairedAudio.format?.mimeType ?: "audio/mp4"),
+                    )
+                }
+                .toMap()
+        }
+
+        // Merge: keep adaptive H.264+AAC MP4 for HD resolutions and progressive muxed where available.
+        val merged = linkedMapOf<Int, Map<String, Any?>>()
+        merged.putAll(adaptiveOptions)
+        for ((h, opt) in muxedOptions) {
+            if (!merged.containsKey(h)) {
+                merged[h] = opt
+            }
+        }
+        return merged.entries
+            .sortedByDescending { it.key }
+            .map { it.value }
+    }
+
+    private fun approxVideoBitrateKbps(height: Int): Int = when {
+        height >= 1440 -> 6000
+        height >= 1080 -> 3200
+        height >= 720 -> 1800
+        height >= 480 -> 900
+        else -> 500
+    }
 
     /**
      * Strict track priority so YouTube auto-dubbed tracks (e.g., Arabic dub when

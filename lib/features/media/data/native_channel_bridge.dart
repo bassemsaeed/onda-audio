@@ -261,6 +261,7 @@ class NativeChannelBridge {
               extension: (m['format'] as String?) ?? 'mp4',
               estimatedBytes: (m['estimatedBytes'] as num?)?.toInt() ?? 0,
               resolution: (m['resolution'] as String?) ?? '720p',
+              muxAudioUrl: (m['muxAudioUrl'] as String?) ?? '',
             ),
           )
           .where((o) => o.url.isNotEmpty)
@@ -451,6 +452,11 @@ class NativeChannelBridge {
     required String fileName,
     required ContentType category,
     String? folderName,
+    String? videoId,
+    DownloadFormat? format,
+    String? resolution,
+    int bitrateKbps = 0,
+    String? muxAudioUrl,
   }) async {
     try {
       return await _downloadChannel.invokeMethod<String>(
@@ -462,6 +468,13 @@ class NativeChannelBridge {
           'category': category.name,
           if (folderName != null && folderName.trim().isNotEmpty)
             'folderName': folderName.trim(),
+          if (videoId != null && videoId.isNotEmpty) 'videoId': videoId,
+          if (format != null) 'format': format.name,
+          if (resolution != null && resolution.isNotEmpty)
+            'resolution': resolution,
+          if (bitrateKbps > 0) 'bitrateKbps': bitrateKbps,
+          if (muxAudioUrl != null && muxAudioUrl.isNotEmpty)
+            'muxAudioUrl': muxAudioUrl,
         },
       );
     } on MissingPluginException {

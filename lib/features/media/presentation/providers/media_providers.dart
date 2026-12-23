@@ -1327,6 +1327,9 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
       streamUrl: option.url,
       fileName: fileName,
       folderName: folderName,
+      resolution: option.resolution,
+      bitrateKbps: option.bitrateKbps,
+      muxAudioUrl: option.muxAudioUrl,
       status: DownloadActive(
         downloadedBytes: 0,
         totalBytes: totalBytes,
@@ -1345,6 +1348,11 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
           fileName: fileName,
           category: contentType,
           folderName: folderName,
+          videoId: item.id,
+          format: option.format,
+          resolution: option.resolution,
+          bitrateKbps: option.bitrateKbps,
+          muxAudioUrl: option.muxAudioUrl,
         );
     if (!ref.mounted) return id;
     if (localPath == null) {
@@ -1688,6 +1696,11 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
           fileName: task.fileName,
           category: task.contentType,
           folderName: task.folderName,
+          videoId: task.item.id,
+          format: task.format,
+          resolution: task.resolution,
+          bitrateKbps: task.bitrateKbps,
+          muxAudioUrl: task.muxAudioUrl,
         );
     if (!ref.mounted) return;
     if (localPath == null) {

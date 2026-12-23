@@ -217,7 +217,7 @@ class MainActivity : FlutterActivity() {
 
         youtubeEngine = YoutubeExtractorEngine()
         audioEngine = NativeAudioEngine(this)
-        downloadEngine = NativeDownloadEngine(this)
+        downloadEngine = NativeDownloadEngine(this, youtubeEngine)
         subtitleEngine = SubtitleEngine(this, youtubeEngine)
 
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -425,12 +425,22 @@ class MainActivity : FlutterActivity() {
                     val fileName = call.argument<String>("fileName") ?: "media.m4a"
                     val category = call.argument<String>("category") ?: "video"
                     val folderName = call.argument<String>("folderName")
+                    val videoId = call.argument<String>("videoId")
+                    val format = call.argument<String>("format")
+                    val resolution = call.argument<String>("resolution")
+                    val bitrateKbps = call.argument<Int>("bitrateKbps") ?: 0
+                    val muxAudioUrl = call.argument<String>("muxAudioUrl")
                     val localPath = downloadEngine.startDownload(
                         downloadId = downloadId,
                         streamUrl = streamUrl,
                         fileName = fileName,
                         category = category,
                         folderName = folderName,
+                        videoId = videoId,
+                        format = format,
+                        resolution = resolution,
+                        bitrateKbps = bitrateKbps,
+                        muxAudioUrl = muxAudioUrl,
                     )
                     result.success(localPath)
                 }

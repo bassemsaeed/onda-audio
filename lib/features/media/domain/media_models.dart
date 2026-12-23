@@ -412,6 +412,7 @@ class StreamOption {
     required this.estimatedBytes,
     this.bitrateKbps = 0,
     this.resolution = '',
+    this.muxAudioUrl = '',
   });
 
   final String url;
@@ -421,6 +422,9 @@ class StreamOption {
   final int estimatedBytes;
   final int bitrateKbps;
   final String resolution;
+  final String muxAudioUrl;
+
+  bool get needsMux => muxAudioUrl.isNotEmpty;
 
   @override
   bool operator ==(Object other) =>
@@ -642,6 +646,9 @@ class DownloadTask {
     required this.fileName,
     required this.status,
     this.folderName,
+    this.resolution = '',
+    this.bitrateKbps = 0,
+    this.muxAudioUrl = '',
   });
 
   final String id;
@@ -653,6 +660,9 @@ class DownloadTask {
   final String fileName;
   final DownloadStatus status;
   final String? folderName;
+  final String resolution;
+  final int bitrateKbps;
+  final String muxAudioUrl;
 
   DownloadTask copyWith({
     ContentType? contentType,
@@ -668,6 +678,9 @@ class DownloadTask {
       fileName: fileName,
       status: status ?? this.status,
       folderName: folderName,
+      resolution: resolution,
+      bitrateKbps: bitrateKbps,
+      muxAudioUrl: muxAudioUrl,
     );
   }
 
