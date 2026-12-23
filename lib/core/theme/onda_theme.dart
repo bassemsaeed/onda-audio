@@ -12,20 +12,53 @@ abstract final class OndaTheme {
   static ThemeData dark({bool useGoogleFonts = true}) {
     const c = OndaColors.dark;
 
+    final colorScheme = const ColorScheme.dark().copyWith(
+      primary: c.accent,
+      onPrimary: const Color(0xFF471805),
+      primaryContainer: c.accentContainer,
+      onPrimaryContainer: c.onAccentContainer,
+      secondary: c.live,
+      onSecondary: const Color(0xFF043020),
+      secondaryContainer: c.liveContainer,
+      onSecondaryContainer: const Color(0xFFB7F6DA),
+      tertiary: c.funTint,
+      onTertiary: const Color(0xFF2D0A47),
+      tertiaryContainer: c.funContainer,
+      onTertiaryContainer: const Color(0xFFF3DBFF),
+      error: c.destructive,
+      onError: const Color(0xFF4A0A0A),
+      surface: c.canvas,
+      onSurface: c.inkPrimary,
+      onSurfaceVariant: c.inkSecondary,
+      surfaceContainerLowest: const Color(0xFF0B090E),
+      surfaceContainerLow: c.surface,
+      surfaceContainer: c.surfaceSubtle,
+      surfaceContainerHigh: c.surfaceHighlight,
+      surfaceContainerHighest: const Color(0xFF363040),
+      outline: c.border,
+      outlineVariant: c.border.withValues(alpha: 0.45),
+    );
+
     final baseTextTheme = ThemeData.dark().textTheme;
     final bodyTheme = useGoogleFonts
-        ? GoogleFonts.interTextTheme(baseTextTheme)
+        ? GoogleFonts.plusJakartaSansTextTheme(baseTextTheme)
         : baseTextTheme;
 
-    TextStyle displayStyle(double size, FontWeight weight, double letterSpacing) {
+    TextStyle displayStyle(
+      double size,
+      FontWeight weight,
+      double letterSpacing,
+    ) {
       final style = TextStyle(
         fontSize: size,
         fontWeight: weight,
         letterSpacing: letterSpacing,
         color: c.inkPrimary,
-        height: 1.12,
+        height: 1.08,
       );
-      return useGoogleFonts ? GoogleFonts.spaceGrotesk(textStyle: style) : style;
+      return useGoogleFonts
+          ? GoogleFonts.bricolageGrotesque(textStyle: style)
+          : style;
     }
 
     TextStyle bodyStyle(
@@ -44,31 +77,34 @@ abstract final class OndaTheme {
         letterSpacing: letterSpacing,
         fontFeatures: tabular ? tabularFeatures : null,
       );
-      return useGoogleFonts ? GoogleFonts.inter(textStyle: style) : style;
+      return useGoogleFonts
+          ? GoogleFonts.plusJakartaSans(textStyle: style)
+          : style;
     }
 
     final textTheme = bodyTheme.copyWith(
-      displaySmall: displayStyle(30, FontWeight.w700, -0.8),
-      headlineMedium: displayStyle(24, FontWeight.w700, -0.6),
-      headlineSmall: displayStyle(20, FontWeight.w600, -0.4),
-      titleLarge: displayStyle(18, FontWeight.w600, -0.3),
-      titleMedium: bodyStyle(15, FontWeight.w600, c.inkPrimary, height: 1.25),
-      titleSmall: bodyStyle(13, FontWeight.w600, c.inkPrimary, height: 1.25),
-      bodyLarge: bodyStyle(15, FontWeight.w400, c.inkPrimary, height: 1.4),
-      bodyMedium: bodyStyle(14, FontWeight.w400, c.inkSecondary, height: 1.4),
-      bodySmall: bodyStyle(12, FontWeight.w400, c.inkSecondary, height: 1.3),
-      labelLarge: bodyStyle(13, FontWeight.w600, c.inkPrimary, letterSpacing: 0.1),
+      displaySmall: displayStyle(34, FontWeight.w700, -1.0),
+      headlineMedium: displayStyle(28, FontWeight.w700, -0.8),
+      headlineSmall: displayStyle(22, FontWeight.w700, -0.5),
+      titleLarge: displayStyle(19, FontWeight.w700, -0.35),
+      titleMedium: bodyStyle(15, FontWeight.w700, c.inkPrimary, height: 1.24),
+      titleSmall: bodyStyle(13.5, FontWeight.w600, c.inkPrimary, height: 1.24),
+      bodyLarge: bodyStyle(15, FontWeight.w500, c.inkPrimary, height: 1.4),
+      bodyMedium: bodyStyle(13.5, FontWeight.w500, c.inkSecondary, height: 1.38),
+      bodySmall: bodyStyle(12, FontWeight.w500, c.inkSecondary, height: 1.3),
+      labelLarge:
+          bodyStyle(13.5, FontWeight.w700, c.inkPrimary, letterSpacing: 0.05),
       labelMedium: bodyStyle(
         12,
-        FontWeight.w500,
+        FontWeight.w600,
         c.inkSecondary,
         tabular: true,
       ),
       labelSmall: bodyStyle(
         11,
-        FontWeight.w600,
+        FontWeight.w700,
         c.inkMuted,
-        letterSpacing: 0.4,
+        letterSpacing: 0.5,
         tabular: true,
       ),
     );
@@ -76,21 +112,113 @@ abstract final class OndaTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
+      colorScheme: colorScheme,
       scaffoldBackgroundColor: c.canvas,
       canvasColor: c.canvas,
-      colorScheme: ColorScheme.dark(
-        surface: c.surface,
-        primary: c.accent,
-        onPrimary: c.canvas,
-        secondary: c.live,
-        onSecondary: c.canvas,
-        error: c.destructive,
-        onError: c.inkPrimary,
-        onSurface: c.inkPrimary,
-        outline: c.border,
-      ),
       textTheme: textTheme,
       extensions: const [OndaColors.dark],
+      // Material 3 Expressive Button Variants across the entire app
+      filledButtonTheme: FilledButtonThemeData(
+        variant: StyleVariant.material3Expressive,
+        style: FilledButton.styleFrom(
+          textStyle: textTheme.labelLarge,
+        ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        variant: StyleVariant.material3Expressive,
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        variant: StyleVariant.material3Expressive,
+      ),
+      textButtonTheme: TextButtonThemeData(
+        variant: StyleVariant.material3Expressive,
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        variant: StyleVariant.material3Expressive,
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        variant: StyleVariant.material3Expressive,
+        backgroundColor: colorScheme.primaryContainer,
+        foregroundColor: colorScheme.onPrimaryContainer,
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: colorScheme.primary,
+        linearTrackColor: colorScheme.surfaceContainerHighest,
+        circularTrackColor: colorScheme.surfaceContainerHighest,
+        linearMinHeight: 6,
+        trackGap: 4,
+        stopIndicatorColor: colorScheme.primary,
+        stopIndicatorRadius: 2.5,
+        strokeCap: StrokeCap.round,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      loadingIndicatorTheme: LoadingIndicatorThemeData(
+        color: colorScheme.primary,
+        containerColor: colorScheme.primaryContainer,
+      ),
+      chipTheme: ChipThemeData(
+        shape: const StadiumBorder(),
+        side: BorderSide.none,
+        backgroundColor: colorScheme.surfaceContainer,
+        selectedColor: colorScheme.primaryContainer,
+        labelStyle: textTheme.labelMedium?.copyWith(color: c.inkSecondary),
+        secondaryLabelStyle: textTheme.labelMedium?.copyWith(
+          color: colorScheme.onPrimaryContainer,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      ),
+      searchBarTheme: SearchBarThemeData(
+        backgroundColor: WidgetStatePropertyAll(colorScheme.surfaceContainer),
+        elevation: const WidgetStatePropertyAll(0),
+        shape: const WidgetStatePropertyAll(StadiumBorder()),
+        hintStyle: WidgetStatePropertyAll(
+          bodyStyle(15, FontWeight.w500, c.inkMuted),
+        ),
+        textStyle: WidgetStatePropertyAll(
+          bodyStyle(15, FontWeight.w600, c.inkPrimary),
+        ),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 16),
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: SegmentedButton.styleFrom(
+          selectedBackgroundColor: colorScheme.primaryContainer,
+          selectedForegroundColor: colorScheme.onPrimaryContainer,
+          backgroundColor: colorScheme.surfaceContainer,
+          foregroundColor: c.inkSecondary,
+          side: BorderSide.none,
+          textStyle: textTheme.labelMedium,
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: colorScheme.surfaceContainerHigh,
+        indicatorColor: colorScheme.primaryContainer,
+        indicatorShape: const StadiumBorder(),
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        height: 70,
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return IconThemeData(
+              color: colorScheme.onPrimaryContainer,
+              size: 22,
+            );
+          }
+          return IconThemeData(color: c.inkSecondary, size: 22);
+        }),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return textTheme.labelSmall?.copyWith(
+              color: c.inkPrimary,
+              letterSpacing: 0.1,
+            );
+          }
+          return textTheme.labelSmall?.copyWith(
+            color: c.inkMuted,
+            letterSpacing: 0.1,
+          );
+        }),
+      ),
       appBarTheme: AppBarTheme(
         backgroundColor: c.canvas,
         foregroundColor: c.inkPrimary,
@@ -102,26 +230,25 @@ abstract final class OndaTheme {
         ),
       ),
       dividerTheme: DividerThemeData(
-        color: c.border,
+        color: colorScheme.outlineVariant,
         thickness: 1,
         space: 1,
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: c.surface,
-        modalBackgroundColor: c.surface,
+        backgroundColor: colorScheme.surfaceContainerLow,
+        modalBackgroundColor: colorScheme.surfaceContainerLow,
         surfaceTintColor: Colors.transparent,
+        showDragHandle: true,
+        dragHandleColor: c.border,
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: c.surfaceHighlight,
-        contentTextStyle: bodyStyle(13, FontWeight.w500, c.inkPrimary),
+        backgroundColor: colorScheme.surfaceContainerHighest,
+        contentTextStyle: bodyStyle(13.5, FontWeight.w600, c.inkPrimary),
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: c.border),
-        ),
+        shape: const StadiumBorder(),
       ),
       splashFactory: InkSparkle.splashFactory,
     );

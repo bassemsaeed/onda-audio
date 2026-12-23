@@ -23,11 +23,31 @@ class HybridMediaRepository implements MediaRepository {
 
   @override
   Future<List<MediaItem>> fetchDiscovery({ContentType? filter}) async {
-    // Small microtask delay so loading skeletons can be exercised cleanly in async flows.
-    await Future<void>.delayed(const Duration(milliseconds: 120));
+    final query = switch (filter) {
+      ContentType.lecture => 'computer science lecture full',
+      ContentType.podcast => 'science technology podcast full episode',
+      ContentType.video => 'veritasium documentary science',
+      ContentType.fun => 'lofi music live standup comedy',
+      null => null,
+    };
+
+    // Fetch live YouTube results on Android when a category tab is active
+    if (query != null) {
+      final live = await _bridge.searchYoutube(
+        query: query,
+        contentType: filter,
+      );
+      if (live != null && live.isNotEmpty) {
+        return live;
+      }
+    }
+
+    await Future<void>.delayed(const Duration(milliseconds: 90));
     final all = CuratedCatalog.items;
     if (filter == null) return all;
-    return all.where((item) => item.contentType == filter).toList(growable: false);
+    return all
+        .where((item) => item.contentType == filter)
+        .toList(growable: false);
   }
 
   @override
@@ -38,7 +58,7 @@ class HybridMediaRepository implements MediaRepository {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const [];
 
-    // 1. Attempt live YouTube search via Kotlin NewPipeExtractor
+    // 1. Live YouTube search via Kotlin NewPipeExtractor
     final nativeResults = await _bridge.searchYoutube(
       query: trimmed,
       contentType: filter,
@@ -51,8 +71,8 @@ class HybridMediaRepository implements MediaRepository {
       return filtered.isNotEmpty ? filtered : nativeResults;
     }
 
-    // 2. Fallback to smart matching against curated catalog + synthesized match
-    await Future<void>.delayed(const Duration(milliseconds: 220));
+    // 2. Offline / non-Android fallback
+    await Future<void>.delayed(const Duration(milliseconds: 160));
     final q = trimmed.toLowerCase();
     final matches = CuratedCatalog.items.where((item) {
       final matchesText = item.title.toLowerCase().contains(q) ||
@@ -64,7 +84,6 @@ class HybridMediaRepository implements MediaRepository {
 
     if (matches.isNotEmpty) return matches;
 
-    // Provide realistic contextual results for any custom query in offline/test mode
     final inferredType = filter ?? _inferTypeFromQuery(q);
     return [
       MediaItem(

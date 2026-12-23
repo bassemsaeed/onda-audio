@@ -1,7 +1,11 @@
 package com.onda.onda
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import com.onda.onda.engine.NativeAudioEngine
 import com.onda.onda.engine.NativeDownloadEngine
 import com.onda.onda.engine.YoutubeExtractorEngine
@@ -9,12 +13,14 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
 
@@ -28,12 +34,9 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableHighRefreshRate()
+        requestNotificationPermissionIfNeeded()
     }
 
-    /**
-     * Requests the highest supported display refresh rate (90/120Hz) so Impeller
-     * renders waveforms, lists, and sheets at native panel smoothness.
-     */
     private fun enableHighRefreshRate() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val currentDisplay = display ?: return
@@ -42,6 +45,40 @@ class MainActivity : FlutterActivity() {
             val params = window.attributes
             params.preferredDisplayModeId = bestMode.modeId
             window.attributes = params
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    REQ_POST_NOTIFICATIONS,
+                )
+            }
+        }
+    }
+
+    private fun safeReply(result: MethodChannel.Result): SafeResult = SafeResult(result)
+
+    private class SafeResult(private val delegate: MethodChannel.Result) {
+        private val replied = AtomicBoolean(false)
+
+        fun success(value: Any?) {
+            if (replied.compareAndSet(false, true)) {
+                delegate.success(value)
+            }
+        }
+
+        fun error(code: String, message: String?, details: Any? = null) {
+            if (replied.compareAndSet(false, true)) {
+                delegate.error(code, message, details)
+            }
         }
     }
 
@@ -54,8 +91,9 @@ class MainActivity : FlutterActivity() {
 
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
-        // 1. Native YouTube search & stream resolution channel (with race-safe job cancellation)
+        // 1. Native YouTube search & stream resolution channel
         MethodChannel(messenger, CHANNEL_YOUTUBE).setMethodCallHandler { call, result ->
+            val reply = safeReply(result)
             when (call.method) {
                 "search" -> {
                     val query = call.argument<String>("query") ?: ""
@@ -64,9 +102,11 @@ class MainActivity : FlutterActivity() {
                     activeSearchJob = bridgeScope.launch {
                         try {
                             val items = youtubeEngine.searchVideos(query, contentType)
-                            result.success(items)
+                            reply.success(items)
+                        } catch (_: CancellationException) {
+                            reply.success(null)
                         } catch (e: Exception) {
-                            result.error("YOUTUBE_SEARCH_ERROR", e.message, null)
+                            reply.error("YOUTUBE_SEARCH_ERROR", e.message)
                         }
                     }
                 }
@@ -76,18 +116,20 @@ class MainActivity : FlutterActivity() {
                     bridgeScope.launch {
                         try {
                             val info = youtubeEngine.resolveStreams(videoId)
-                            result.success(info)
+                            reply.success(info)
+                        } catch (_: CancellationException) {
+                            reply.success(null)
                         } catch (e: Exception) {
-                            result.error("YOUTUBE_RESOLVE_ERROR", e.message, null)
+                            reply.error("YOUTUBE_RESOLVE_ERROR", e.message)
                         }
                     }
                 }
 
                 "engineInfo" -> {
-                    result.success(
+                    reply.success(
                         mapOf(
                             "extractor" to "NewPipeExtractor 0.24.4 (Kotlin)",
-                            "player" to "Media3 MediaSessionService + ExoPlayer 1.5.1",
+                            "player" to "Media3 MediaSessionService + OkHttp + EQ",
                             "downloader" to "OkHttp 4.12 + Coroutines (Range Resume)",
                         ),
                     )
@@ -205,6 +247,7 @@ class MainActivity : FlutterActivity() {
     }
 
     companion object {
+        private const val REQ_POST_NOTIFICATIONS = 1001
         private const val CHANNEL_YOUTUBE = "com.onda.app/youtube"
         private const val CHANNEL_PLAYER = "com.onda.app/player"
         private const val CHANNEL_PLAYER_EVENTS = "com.onda.app/player_events"

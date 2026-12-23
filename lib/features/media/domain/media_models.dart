@@ -31,9 +31,12 @@ enum DownloadFormat {
         DownloadFormat.audio => 'Audio',
         DownloadFormat.video => 'Video',
       };
+
+  static DownloadFormat fromKey(String? raw) =>
+      raw == 'video' ? DownloadFormat.video : DownloadFormat.audio;
 }
 
-/// Native Android EQ / acoustic preset bridged to Kotlin LoudnessEnhancer.
+/// Native Android EQ / acoustic preset bridged to OndaPlaybackService LoudnessEnhancer.
 enum EqPreset {
   flat,
   voiceBoost,
@@ -122,6 +125,40 @@ class MediaItem {
     );
   }
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'url': url,
+        'title': title,
+        'channel': channel,
+        'durationSeconds': durationSeconds,
+        'thumbnailUrl': thumbnailUrl,
+        'contentType': contentType.name,
+        'viewCount': viewCount,
+        'publishedText': publishedText,
+        'isLive': isLive,
+        'accentSeed': accentSeed,
+        'resumePositionSeconds': resumePositionSeconds,
+      };
+
+  factory MediaItem.fromJson(Map<String, dynamic> json) {
+    final id = (json['id'] as String?) ?? '';
+    return MediaItem(
+      id: id,
+      url: (json['url'] as String?) ?? 'https://www.youtube.com/watch?v=$id',
+      title: (json['title'] as String?) ?? 'Untitled',
+      channel: (json['channel'] as String?) ?? 'Unknown',
+      durationSeconds: (json['durationSeconds'] as num?)?.toInt() ?? 0,
+      thumbnailUrl: (json['thumbnailUrl'] as String?) ?? '',
+      contentType: ContentType.fromKey(json['contentType'] as String?),
+      viewCount: (json['viewCount'] as num?)?.toInt() ?? 0,
+      publishedText: (json['publishedText'] as String?) ?? '',
+      isLive: (json['isLive'] as bool?) ?? false,
+      accentSeed: (json['accentSeed'] as num?)?.toInt() ?? id.hashCode.abs(),
+      resumePositionSeconds:
+          (json['resumePositionSeconds'] as num?)?.toInt() ?? 0,
+    );
+  }
+
   factory MediaItem.fromNativeMap(Map<Object?, Object?> map) {
     final id = (map['id'] as String?) ?? '';
     return MediaItem(
@@ -186,9 +223,33 @@ class MediaList {
       pinned: pinned ?? this.pinned,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'accentType': accentType.name,
+        'pinned': pinned,
+        'items': items.map((i) => i.toJson()).toList(growable: false),
+      };
+
+  factory MediaList.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'] as List<dynamic>? ?? const [];
+    return MediaList(
+      id: (json['id'] as String?) ?? 'list_unknown',
+      name: (json['name'] as String?) ?? 'Untitled List',
+      accentType: ContentType.fromKey(json['accentType'] as String?),
+      pinned: (json['pinned'] as bool?) ?? false,
+      items: rawItems
+          .whereType<Map<String, dynamic>>()
+          .map(MediaItem.fromJson)
+          .toList(growable: false),
+    );
+  }
 }
 
-/// Timestamped moment pinned inside a lecture, podcast, or video.
+/// Timestamped moment pinned inside any lecture, podcast, or video.
+/// Stores an optional [track] snapshot so live-searched YouTube bookmarks
+/// always jump back cleanly even when not in the curated catalog.
 @immutable
 class AudioBookmark {
   const AudioBookmark({
@@ -196,12 +257,37 @@ class AudioBookmark {
     required this.trackId,
     required this.position,
     required this.label,
+    this.track,
   });
 
   final String id;
   final String trackId;
   final Duration position;
   final String label;
+  final MediaItem? track;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'trackId': trackId,
+        'positionMs': position.inMilliseconds,
+        'label': label,
+        if (track != null) 'track': track!.toJson(),
+      };
+
+  factory AudioBookmark.fromJson(Map<String, dynamic> json) {
+    final rawTrack = json['track'];
+    return AudioBookmark(
+      id: (json['id'] as String?) ?? '',
+      trackId: (json['trackId'] as String?) ?? '',
+      position: Duration(
+        milliseconds: (json['positionMs'] as num?)?.toInt() ?? 0,
+      ),
+      label: (json['label'] as String?) ?? 'Moment',
+      track: rawTrack is Map<String, dynamic>
+          ? MediaItem.fromJson(rawTrack)
+          : null,
+    );
+  }
 }
 
 /// A selectable stream quality returned by Kotlin NewPipeExtractor.
@@ -305,8 +391,9 @@ final class DownloadCompleted extends DownloadStatus {
 }
 
 final class DownloadFailed extends DownloadStatus {
-  const DownloadFailed(this.message);
+  const DownloadFailed(this.message, {this.totalBytes = 0});
   final String message;
+  final int totalBytes;
 }
 
 /// Represents a downloaded or actively downloading item in the Vault.
@@ -345,6 +432,51 @@ class DownloadTask {
       streamUrl: streamUrl,
       fileName: fileName,
       status: status ?? this.status,
+    );
+  }
+
+  Map<String, dynamic>? toCompletedJson() {
+    if (status case DownloadCompleted(
+      :final localPath,
+      :final totalBytes,
+      :final completedAt,
+    )) {
+      return {
+        'id': id,
+        'item': item.toJson(),
+        'format': format.name,
+        'contentType': contentType.name,
+        'qualityLabel': qualityLabel,
+        'streamUrl': streamUrl,
+        'fileName': fileName,
+        'localPath': localPath,
+        'totalBytes': totalBytes,
+        'completedAt': completedAt.toIso8601String(),
+      };
+    }
+    return null;
+  }
+
+  static DownloadTask? fromCompletedJson(Map<String, dynamic> json) {
+    final rawItem = json['item'];
+    if (rawItem is! Map<String, dynamic>) return null;
+    final completedAt = DateTime.tryParse(
+          (json['completedAt'] as String?) ?? '',
+        ) ??
+        DateTime.now();
+    return DownloadTask(
+      id: (json['id'] as String?) ?? '',
+      item: MediaItem.fromJson(rawItem),
+      format: DownloadFormat.fromKey(json['format'] as String?),
+      contentType: ContentType.fromKey(json['contentType'] as String?),
+      qualityLabel: (json['qualityLabel'] as String?) ?? '',
+      streamUrl: (json['streamUrl'] as String?) ?? '',
+      fileName: (json['fileName'] as String?) ?? '',
+      status: DownloadCompleted(
+        localPath: (json['localPath'] as String?) ?? '',
+        totalBytes: (json['totalBytes'] as num?)?.toInt() ?? 0,
+        completedAt: completedAt,
+      ),
     );
   }
 }

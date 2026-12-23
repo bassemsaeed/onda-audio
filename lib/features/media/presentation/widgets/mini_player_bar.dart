@@ -1,15 +1,17 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/onda_colors.dart';
 import '../../../../core/utils/formatters.dart';
+import '../../../../core/widgets/expressive_widgets.dart';
 import '../../../../core/widgets/media_artwork.dart';
 import '../providers/media_providers.dart';
 import 'now_playing_sheet.dart';
 
-/// Docked floating live-audio mini-player positioned cleanly above the nav pill.
+/// Docked Material 3 Expressive Mini-Player with swipe-to-skip gesture,
+/// morphing Play/Pause button, and thick gapped progress indicator.
 class MiniPlayerBar extends ConsumerWidget {
   const MiniPlayerBar({super.key});
 
@@ -25,27 +27,31 @@ class MiniPlayerBar extends ConsumerWidget {
     final position = ref.watch(audioPlayerProvider.select((s) => s.position));
     final isOffline =
         ref.watch(audioPlayerProvider.select((s) => s.isOfflineSource));
+    final hasNext = ref.watch(audioPlayerProvider.select((s) => s.hasNext));
 
     final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
       child: GestureDetector(
         onTap: () => showNowPlayingSheet(context),
-        child: Container(
-          decoration: BoxDecoration(
-            color: c.surface,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: c.border),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.45),
-                blurRadius: 20,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
+        onHorizontalDragEnd: (details) {
+          final vx = details.primaryVelocity ?? 0;
+          if (vx < -280 && hasNext) {
+            HapticFeedback.selectionClick();
+            ref.read(audioPlayerProvider.notifier).skipNext();
+          } else if (vx > 280) {
+            HapticFeedback.selectionClick();
+            ref.read(audioPlayerProvider.notifier).skipPrevious();
+          }
+        },
+        child: Material(
+          color: scheme.surfaceContainerHigh,
+          elevation: 6,
+          shadowColor: Colors.black.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(24),
           clipBehavior: Clip.antiAlias,
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -60,12 +66,12 @@ class MiniPlayerBar extends ConsumerWidget {
                         url: item.thumbnailUrl,
                         contentType: item.contentType,
                         seed: item.accentSeed,
-                        width: 42,
-                        height: 42,
-                        borderRadius: 10,
+                        width: 46,
+                        height: 46,
+                        borderRadius: 14,
                       ),
                     ),
-                    const SizedBox(width: 11),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -88,7 +94,7 @@ class MiniPlayerBar extends ConsumerWidget {
                                   shape: BoxShape.circle,
                                 ),
                               ),
-                              const SizedBox(width: 5),
+                              const SizedBox(width: 6),
                               Flexible(
                                 child: Text(
                                   '${item.channel} · ${OndaFormatters.duration(position)}',
@@ -102,40 +108,41 @@ class MiniPlayerBar extends ConsumerWidget {
                         ],
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    IconButton(
-                      tooltip: isPlaying ? 'Pause' : 'Play',
-                      onPressed: () {
-                        HapticFeedback.lightImpact();
-                        ref
+                    if (hasNext)
+                      IconButton(
+                        tooltip: 'Next',
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          ref.read(audioPlayerProvider.notifier).skipNext();
+                        },
+                        icon: Icon(
+                          LucideIcons.skipForward,
+                          size: 18,
+                          color: c.inkSecondary,
+                        ),
+                      ),
+                    Tooltip(
+                      message: isPlaying ? 'Pause' : 'Play',
+                      child: ExpressivePlayButton(
+                        isPlaying: isPlaying,
+                        isBuffering: isBuffering,
+                        size: 44,
+                        backgroundColor: scheme.primaryContainer,
+                        foregroundColor: scheme.onPrimaryContainer,
+                        onTap: () => ref
                             .read(audioPlayerProvider.notifier)
-                            .togglePlayPause();
-                      },
-                      icon: isBuffering
-                          ? SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: c.accent,
-                              ),
-                            )
-                          : Icon(
-                              isPlaying
-                                  ? LucideIcons.pause
-                                  : LucideIcons.play,
-                              size: 20,
-                              color: c.inkPrimary,
-                            ),
+                            .togglePlayPause(),
+                      ),
                     ),
                   ],
                 ),
               ),
-              LinearProgressIndicator(
-                value: progress,
-                minHeight: 2,
-                backgroundColor: c.border,
-                valueColor: AlwaysStoppedAnimation<Color>(c.accent),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 4,
+                ),
               ),
             ],
           ),

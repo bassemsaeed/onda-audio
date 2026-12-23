@@ -1,10 +1,9 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/onda_colors.dart';
-import '../../../../core/widgets/shimmer_skeleton.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
 import '../widgets/media_row_tile.dart';
@@ -69,83 +68,80 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           slivers: [
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Search YouTube', style: text.headlineMedium),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Text('Search YouTube', style: text.headlineMedium),
+                    ),
                     const SizedBox(height: 14),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: c.surface,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: c.border),
-                      ),
-                      child: TextField(
-                        controller: _controller,
-                        focusNode: _focusNode,
-                        textInputAction: TextInputAction.search,
-                        style: text.bodyLarge,
-                        cursorColor: c.accent,
-                        onSubmitted: _submit,
-                        decoration: InputDecoration(
+                    // True Material 3 Expressive SearchBar with reactive clear button
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _controller,
+                      builder: (context, value, _) {
+                        return SearchBar(
+                          controller: _controller,
+                          focusNode: _focusNode,
                           hintText: 'Lectures, podcasts, videos...',
-                          hintStyle: text.bodyMedium?.copyWith(
-                            color: c.inkMuted,
-                          ),
-                          prefixIcon: Icon(
+                          leading: Icon(
                             LucideIcons.search,
-                            size: 19,
+                            size: 20,
                             color: c.inkSecondary,
                           ),
-                          suffixIcon: query.isNotEmpty ||
-                                  _controller.text.isNotEmpty
-                              ? IconButton(
-                                  tooltip: 'Clear',
-                                  onPressed: _clear,
-                                  icon: Icon(
-                                    LucideIcons.x,
-                                    size: 18,
-                                    color: c.inkSecondary,
-                                  ),
-                                )
-                              : null,
-                          border: InputBorder.none,
-                          contentPadding: const EdgeInsets.symmetric(
-                            vertical: 14,
-                          ),
-                        ),
-                      ),
+                          trailing: [
+                            if (value.text.isNotEmpty)
+                              IconButton(
+                                tooltip: 'Clear',
+                                onPressed: _clear,
+                                icon: Icon(
+                                  LucideIcons.x,
+                                  size: 18,
+                                  color: c.inkSecondary,
+                                ),
+                              ),
+                          ],
+                          onSubmitted: _submit,
+                        );
+                      },
                     ),
                   ],
                 ),
               ),
             ),
 
-            // Filter Pills
+            // Expressive FilterChip rail
             SliverToBoxAdapter(
               child: SizedBox(
-                height: 40,
+                height: 46,
                 child: ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
                   scrollDirection: Axis.horizontal,
                   physics: const BouncingScrollPhysics(),
                   children: [
-                    _SearchFilterChip(
-                      label: 'All',
-                      active: filter == null,
-                      onTap: () =>
-                          ref.read(searchFilterProvider.notifier).select(null),
+                    FilterChip(
+                      label: const Text('All'),
+                      selected: filter == null,
+                      showCheckmark: false,
+                      onSelected: (_) {
+                        HapticFeedback.selectionClick();
+                        ref.read(searchFilterProvider.notifier).select(null);
+                      },
                     ),
                     ...ContentType.values.map(
                       (type) => Padding(
                         padding: const EdgeInsets.only(left: 8),
-                        child: _SearchFilterChip(
-                          label: type.label,
-                          active: filter == type,
-                          onTap: () => ref
-                              .read(searchFilterProvider.notifier)
-                              .select(type),
+                        child: FilterChip(
+                          label: Text(type.label),
+                          selected: filter == type,
+                          showCheckmark: false,
+                          onSelected: (_) {
+                            HapticFeedback.selectionClick();
+                            ref
+                                .read(searchFilterProvider.notifier)
+                                .select(type);
+                          },
                         ),
                       ),
                     ),
@@ -156,55 +152,63 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
             const SliverToBoxAdapter(child: SizedBox(height: 12)),
 
-            // Idle / Recent Searches vs Active Results
             if (query.trim().isEmpty) ...[
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                  child: Text('RECENT', style: text.labelSmall),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: recent.map((term) {
-                      return GestureDetector(
-                        onTap: () => _submit(term),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 13,
-                            vertical: 9,
-                          ),
-                          decoration: BoxDecoration(
-                            color: c.surface,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: c.border),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                LucideIcons.history,
-                                size: 14,
-                                color: c.inkMuted,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(term, style: text.bodyMedium?.copyWith(color: c.inkPrimary)),
-                            ],
-                          ),
+              if (recent.isNotEmpty) ...[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 6, 12, 8),
+                    child: Row(
+                      children: [
+                        Text('Recent', style: text.titleLarge),
+                        const Spacer(),
+                        TextButton(
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            ref
+                                .read(recentSearchesProvider.notifier)
+                                .clearAll();
+                          },
+                          child: const Text('Clear'),
                         ),
-                      );
-                    }).toList(growable: false),
+                      ],
+                    ),
                   ),
                 ),
-              ),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: recent
+                          .map(
+                            (term) => InputChip(
+                              avatar: Icon(
+                                LucideIcons.history,
+                                size: 15,
+                                color: c.inkMuted,
+                              ),
+                              label: Text(term),
+                              onPressed: () => _submit(term),
+                              onDeleted: () => ref
+                                  .read(recentSearchesProvider.notifier)
+                                  .remove(term),
+                            ),
+                          )
+                          .toList(growable: false),
+                    ),
+                  ),
+                ),
+              ],
             ] else ...[
               ...switch (resultsAsync) {
                 AsyncLoading() => const [
-                    SliverToBoxAdapter(child: MediaRowSkeletonList(count: 6)),
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Center(
+                        child: LoadingIndicator.contained(),
+                      ),
+                    ),
                   ],
                 AsyncError() => [
                     SliverFillRemaining(
@@ -213,11 +217,14 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(LucideIcons.circleAlert,
-                                size: 30, color: c.destructive),
-                            const SizedBox(height: 10),
-                            Text('Search failed', style: text.titleMedium),
+                            Icon(
+                              LucideIcons.circleAlert,
+                              size: 34,
+                              color: c.destructive,
+                            ),
                             const SizedBox(height: 12),
+                            Text('Search failed', style: text.titleMedium),
+                            const SizedBox(height: 14),
                             FilledButton(
                               onPressed: () => ref
                                   .read(searchResultsProvider.notifier)
@@ -236,13 +243,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(LucideIcons.searchX,
-                                size: 30, color: c.inkMuted),
-                            const SizedBox(height: 10),
-                            Text('No matches for "$query"',
-                                style: text.titleMedium),
-                            const SizedBox(height: 10),
-                            TextButton(
+                            Icon(
+                              LucideIcons.searchX,
+                              size: 34,
+                              color: c.inkMuted,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'No matches for "$query"',
+                              style: text.titleMedium,
+                            ),
+                            const SizedBox(height: 12),
+                            FilledButton.tonal(
                               onPressed: _clear,
                               child: const Text('Clear Search'),
                             ),
@@ -254,10 +266,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 AsyncData(:final value) => [
                     SliverToBoxAdapter(
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
                         child: Text(
-                          '${value.length} RESULTS · TAP TO STREAM AUDIO',
-                          style: text.labelSmall,
+                          '${value.length} results',
+                          style: text.labelMedium,
                         ),
                       ),
                     ),
@@ -265,55 +277,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       itemCount: value.length,
                       itemBuilder: (context, index) => MediaRowTile(
                         item: value[index],
-                        showDivider: index < value.length - 1,
+                        index: index,
+                        count: value.length,
                       ),
                     ),
                   ],
               },
             ],
 
-            const SliverToBoxAdapter(child: SizedBox(height: 168)),
+            const SliverToBoxAdapter(child: SizedBox(height: 190)),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SearchFilterChip extends StatelessWidget {
-  const _SearchFilterChip({
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.onda;
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: active ? c.accentSoft : c.surfaceSubtle,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: active ? c.accent : c.border),
-        ),
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                color: active ? c.accent : c.inkSecondary,
-                fontSize: 12,
-              ),
         ),
       ),
     );

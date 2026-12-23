@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../features/media/domain/media_models.dart';
 import '../theme/onda_colors.dart';
 
-/// Crisp 1-word semantic badge for Lecture / Podcast / Video / Fun.
+/// Tonal Material 3 Expressive category pill (borderless container shift).
 class ContentTypePill extends StatelessWidget {
   const ContentTypePill({
     super.key,
@@ -21,23 +21,28 @@ class ContentTypePill extends StatelessWidget {
         ContentType.fun => colors.funTint,
       };
 
+  static Color containerFor(ContentType type, OndaColors colors) =>
+      switch (type) {
+        ContentType.lecture => colors.lectureContainer,
+        ContentType.podcast => colors.podcastContainer,
+        ContentType.video => colors.videoContainer,
+        ContentType.fun => colors.funContainer,
+      };
+
   @override
   Widget build(BuildContext context) {
     final c = context.onda;
     final tint = tintFor(type, c);
+    final container = containerFor(type, c);
 
     return Container(
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 7 : 9,
-        vertical: compact ? 2 : 3.5,
+        horizontal: compact ? 8 : 10,
+        vertical: compact ? 2.5 : 4,
       ),
-      decoration: BoxDecoration(
-        color: tint.withValues(alpha: 0.13),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: tint.withValues(alpha: 0.28),
-          width: 0.8,
-        ),
+      decoration: ShapeDecoration(
+        color: container.withValues(alpha: 0.78),
+        shape: const StadiumBorder(),
       ),
       child: Text(
         type.label,
@@ -46,8 +51,8 @@ class ContentTypePill extends StatelessWidget {
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
               color: tint,
               fontSize: compact ? 10 : 11,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.2,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.15,
             ),
       ),
     );

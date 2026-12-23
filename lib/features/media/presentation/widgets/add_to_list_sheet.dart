@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/onda_colors.dart';
 import '../../../../core/widgets/content_type_pill.dart';
+import '../../../../core/widgets/expressive_widgets.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
 
@@ -57,13 +58,14 @@ class _AddToListSheetState extends ConsumerState<AddToListSheet> {
   @override
   Widget build(BuildContext context) {
     final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final lists = ref.watch(mediaListsProvider);
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
         20,
-        12,
+        0,
         20,
         MediaQuery.viewInsetsOf(context).bottom + 24,
       ),
@@ -71,22 +73,11 @@ class _AddToListSheetState extends ConsumerState<AddToListSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Center(
-            child: Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: c.border,
-                borderRadius: BorderRadius.circular(999),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
           Row(
             children: [
               Text('Save to List', style: text.titleLarge),
               const Spacer(),
-              TextButton.icon(
+              FilledButton.tonalIcon(
                 onPressed: () {
                   HapticFeedback.selectionClick();
                   setState(() => _creating = !_creating);
@@ -94,23 +85,18 @@ class _AddToListSheetState extends ConsumerState<AddToListSheet> {
                 icon: Icon(
                   _creating ? LucideIcons.x : LucideIcons.plus,
                   size: 16,
-                  color: c.accent,
                 ),
-                label: Text(
-                  _creating ? 'Cancel' : 'New List',
-                  style: text.labelLarge?.copyWith(color: c.accent),
-                ),
+                label: Text(_creating ? 'Cancel' : 'New List'),
               ),
             ],
           ),
           if (_creating) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             Container(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: c.surfaceSubtle,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: c.border),
+                color: scheme.surfaceContainer,
+                borderRadius: BorderRadius.circular(22),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -119,7 +105,7 @@ class _AddToListSheetState extends ConsumerState<AddToListSheet> {
                     controller: _nameController,
                     autofocus: true,
                     style: text.bodyLarge,
-                    cursorColor: c.accent,
+                    cursorColor: scheme.primary,
                     onSubmitted: (_) => _createAndAdd(),
                     decoration: InputDecoration(
                       hintText: 'List name',
@@ -129,114 +115,98 @@ class _AddToListSheetState extends ConsumerState<AddToListSheet> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      ...ContentType.values.map((t) {
-                        final selected = t == _newListType;
-                        final tint = ContentTypePill.tintFor(t, c);
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: GestureDetector(
-                            onTap: () => setState(() => _newListType = t),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: selected
-                                    ? tint.withValues(alpha: 0.18)
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: selected ? tint : c.border,
-                                ),
-                              ),
-                              child: Text(
-                                t.label,
-                                style: text.labelSmall?.copyWith(
-                                  color: selected ? tint : c.inkMuted,
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      }),
-                      const Spacer(),
-                      FilledButton(
-                        onPressed: _createAndAdd,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: c.accent,
-                          foregroundColor: c.canvas,
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          minimumSize: const Size(0, 34),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: ContentType.values.map((t) {
+                      final selected = t == _newListType;
+                      final tint = ContentTypePill.tintFor(t, c);
+                      final container = ContentTypePill.containerFor(t, c);
+                      return ChoiceChip(
+                        label: Text(t.label),
+                        selected: selected,
+                        selectedColor: container,
+                        labelStyle: text.labelSmall?.copyWith(
+                          color: selected ? tint : c.inkMuted,
                         ),
-                        child: const Text('Create'),
-                      ),
-                    ],
+                        onSelected: (_) => setState(() => _newListType = t),
+                      );
+                    }).toList(growable: false),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: _createAndAdd,
+                      child: const Text('Create & Save'),
+                    ),
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 14),
           ] else
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 280),
-            child: ListView.separated(
+            child: ListView.builder(
               shrinkWrap: true,
               itemCount: lists.length,
-              separatorBuilder: (_, _) => Divider(height: 1, color: c.border),
               itemBuilder: (context, index) {
                 final list = lists[index];
                 final contains = list.items.any((i) => i.id == widget.item.id);
-                final tint = ContentTypePill.tintFor(list.accentType, c);
-
-                return InkWell(
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    ref
-                        .read(mediaListsProvider.notifier)
-                        .toggleItemInList(list.id, widget.item);
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: tint.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Icon(
-                            LucideIcons.listMusic,
-                            size: 18,
-                            color: tint,
-                          ),
+                return Padding(
+                  padding: EdgeInsets.only(
+                    bottom: index < lists.length - 1 ? 3 : 0,
+                  ),
+                  child: Material(
+                    color: contains
+                        ? scheme.primaryContainer.withValues(alpha: 0.45)
+                        : scheme.surfaceContainer,
+                    borderRadius: expressiveGroupRadius(index, lists.length),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        ref
+                            .read(mediaListsProvider.notifier)
+                            .toggleItemInList(list.id, widget.item);
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(list.name, style: text.titleSmall),
-                              Text(
-                                '${list.items.length} items',
-                                style: text.labelSmall,
+                        child: Row(
+                          children: [
+                            ExpressiveTypeEmblem(
+                              type: list.accentType,
+                              size: 38,
+                              iconSize: 16,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(list.name, style: text.titleSmall),
+                                  Text(
+                                    '${list.items.length} tracks',
+                                    style: text.labelSmall,
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
+                            ),
+                            Icon(
+                              contains
+                                  ? LucideIcons.circleCheck
+                                  : LucideIcons.circle,
+                              size: 20,
+                              color: contains ? scheme.primary : c.inkMuted,
+                            ),
+                          ],
                         ),
-                        Icon(
-                          contains
-                              ? LucideIcons.circleCheck
-                              : LucideIcons.circle,
-                          size: 20,
-                          color: contains ? c.accent : c.inkMuted,
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 );

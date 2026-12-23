@@ -1,11 +1,12 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/onda_colors.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/content_type_pill.dart';
+import '../../../../core/widgets/expressive_widgets.dart';
 import '../../../../core/widgets/media_artwork.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
@@ -16,16 +17,20 @@ class VaultScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final tasks = ref.watch(downloadsProvider);
     final typeFilter = ref.watch(vaultTypeFilterProvider);
     final formatFilter = ref.watch(vaultFormatFilterProvider);
 
     final activeTasks = tasks
-        .where((t) =>
-            t.status is DownloadActive ||
-            t.status is DownloadPaused ||
-            t.status is DownloadQueued)
+        .where(
+          (t) =>
+              t.status is DownloadActive ||
+              t.status is DownloadPaused ||
+              t.status is DownloadQueued ||
+              t.status is DownloadFailed,
+        )
         .toList(growable: false);
 
     final completedTasks = tasks.where((t) {
@@ -57,22 +62,37 @@ class VaultScreen extends ConsumerWidget {
           slivers: [
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Text('Vault', style: text.headlineMedium),
-                        const Spacer(),
-                        Text(
-                          OndaFormatters.bytes(audioBytes + videoBytes),
-                          style: text.titleSmall?.copyWith(color: c.accent),
-                        ),
-                      ],
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Row(
+                        children: [
+                          Text('Vault', style: text.headlineMedium),
+                          const Spacer(),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            decoration: ShapeDecoration(
+                              color: scheme.primaryContainer,
+                              shape: const StadiumBorder(),
+                            ),
+                            child: Text(
+                              OndaFormatters.bytes(audioBytes + videoBytes),
+                              style: text.labelMedium?.copyWith(
+                                color: scheme.onPrimaryContainer,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 14),
-                    _StorageTelemetryBar(
+                    const SizedBox(height: 16),
+                    _StorageTelemetryCard(
                       audioBytes: audioBytes,
                       videoBytes: videoBytes,
                     ),
@@ -81,81 +101,82 @@ class VaultScreen extends ConsumerWidget {
               ),
             ),
 
-            // Active Transfers
             if (activeTasks.isNotEmpty) ...[
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
                   child: Text(
-                    'TRANSFERS (${activeTasks.length})',
-                    style: text.labelSmall,
+                    'Transfers (${activeTasks.length})',
+                    style: text.titleLarge,
                   ),
                 ),
               ),
               SliverList.builder(
                 itemCount: activeTasks.length,
-                itemBuilder: (context, index) =>
-                    _ActiveTransferTile(task: activeTasks[index]),
+                itemBuilder: (context, index) => _ActiveTransferTile(
+                  task: activeTasks[index],
+                  index: index,
+                  count: activeTasks.length,
+                ),
               ),
-              const SliverToBoxAdapter(child: SizedBox(height: 18)),
+              const SliverToBoxAdapter(child: SizedBox(height: 20)),
             ],
 
-            // Format & Category Filters
+            // M3E SegmentedButton Format Filter
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                child: Row(
-                  children: [
-                    _FormatTogglePill(
-                      label: 'All',
-                      selected: formatFilter == null,
-                      onTap: () => ref
-                          .read(vaultFormatFilterProvider.notifier)
-                          .select(null),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: SegmentedButton<DownloadFormat?>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: null, label: Text('All')),
+                    ButtonSegment(
+                      value: DownloadFormat.audio,
+                      icon: Icon(LucideIcons.headphones, size: 16),
+                      label: Text('Audio'),
                     ),
-                    const SizedBox(width: 6),
-                    _FormatTogglePill(
-                      label: 'Audio',
-                      selected: formatFilter == DownloadFormat.audio,
-                      onTap: () => ref
-                          .read(vaultFormatFilterProvider.notifier)
-                          .select(DownloadFormat.audio),
-                    ),
-                    const SizedBox(width: 6),
-                    _FormatTogglePill(
-                      label: 'Video',
-                      selected: formatFilter == DownloadFormat.video,
-                      onTap: () => ref
-                          .read(vaultFormatFilterProvider.notifier)
-                          .select(DownloadFormat.video),
+                    ButtonSegment(
+                      value: DownloadFormat.video,
+                      icon: Icon(LucideIcons.film, size: 16),
+                      label: Text('Video'),
                     ),
                   ],
+                  selected: {formatFilter},
+                  onSelectionChanged: (set) {
+                    HapticFeedback.selectionClick();
+                    ref
+                        .read(vaultFormatFilterProvider.notifier)
+                        .select(set.first);
+                  },
                 ),
               ),
             ),
 
+            // Category FilterChips
             SliverToBoxAdapter(
               child: SizedBox(
-                height: 36,
+                height: 44,
                 child: ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
                   scrollDirection: Axis.horizontal,
                   physics: const BouncingScrollPhysics(),
                   children: [
-                    _VaultCategoryChip(
-                      label: 'All Types',
+                    FilterChip(
+                      label: const Text('All Types'),
                       selected: typeFilter == null,
-                      onTap: () => ref
+                      showCheckmark: false,
+                      onSelected: (_) => ref
                           .read(vaultTypeFilterProvider.notifier)
                           .select(null),
                     ),
                     ...ContentType.values.map(
                       (type) => Padding(
                         padding: const EdgeInsets.only(left: 8),
-                        child: _VaultCategoryChip(
-                          label: type.label,
+                        child: FilterChip(
+                          label: Text(type.label),
                           selected: typeFilter == type,
-                          onTap: () => ref
+                          showCheckmark: false,
+                          onSelected: (_) => ref
                               .read(vaultTypeFilterProvider.notifier)
                               .select(type),
                         ),
@@ -166,7 +187,7 @@ class VaultScreen extends ConsumerWidget {
               ),
             ),
 
-            const SliverToBoxAdapter(child: SizedBox(height: 10)),
+            const SliverToBoxAdapter(child: SizedBox(height: 12)),
 
             if (completedTasks.isEmpty)
               SliverFillRemaining(
@@ -175,11 +196,11 @@ class VaultScreen extends ConsumerWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(LucideIcons.folderDown, size: 32, color: c.inkMuted),
+                      Icon(LucideIcons.folderDown, size: 36, color: c.inkMuted),
                       const SizedBox(height: 12),
-                      Text('No saved media here', style: text.titleMedium),
-                      const SizedBox(height: 10),
-                      TextButton(
+                      Text('No saved media yet', style: text.titleMedium),
+                      const SizedBox(height: 12),
+                      FilledButton.tonalIcon(
                         onPressed: () {
                           ref
                               .read(vaultTypeFilterProvider.notifier)
@@ -189,7 +210,8 @@ class VaultScreen extends ConsumerWidget {
                               .select(null);
                           ref.read(activeTabProvider.notifier).setTab(1);
                         },
-                        child: const Text('Search YouTube'),
+                        icon: const Icon(LucideIcons.search, size: 17),
+                        label: const Text('Search YouTube'),
                       ),
                     ],
                   ),
@@ -200,11 +222,12 @@ class VaultScreen extends ConsumerWidget {
                 itemCount: completedTasks.length,
                 itemBuilder: (context, index) => _CompletedVaultTile(
                   task: completedTasks[index],
-                  showDivider: index < completedTasks.length - 1,
+                  index: index,
+                  count: completedTasks.length,
                 ),
               ),
 
-            const SliverToBoxAdapter(child: SizedBox(height: 168)),
+            const SliverToBoxAdapter(child: SizedBox(height: 190)),
           ],
         ),
       ),
@@ -212,8 +235,8 @@ class VaultScreen extends ConsumerWidget {
   }
 }
 
-class _StorageTelemetryBar extends StatelessWidget {
-  const _StorageTelemetryBar({
+class _StorageTelemetryCard extends StatelessWidget {
+  const _StorageTelemetryCard({
     required this.audioBytes,
     required this.videoBytes,
   });
@@ -224,24 +247,24 @@ class _StorageTelemetryBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final total = (audioBytes + videoBytes).clamp(1, 1 << 60);
     final audioRatio = audioBytes / total;
     final videoRatio = videoBytes / total;
 
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: c.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: c.border),
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(28),
       ),
       child: Column(
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(999),
             child: SizedBox(
-              height: 8,
+              height: 12,
               width: double.infinity,
               child: RepaintBoundary(
                 child: CustomPaint(
@@ -250,26 +273,26 @@ class _StorageTelemetryBar extends StatelessWidget {
                     videoRatio: videoRatio,
                     audioColor: c.accent,
                     videoColor: c.live,
-                    trackColor: c.surfaceSubtle,
+                    trackColor: scheme.surfaceContainerHigh,
                   ),
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 14),
           Row(
             children: [
               _LegendDot(
                 color: c.accent,
                 label: 'Audio ${OndaFormatters.bytes(audioBytes)}',
               ),
-              const SizedBox(width: 16),
+              const SizedBox(width: 18),
               _LegendDot(
                 color: c.live,
                 label: 'Video ${OndaFormatters.bytes(videoBytes)}',
               ),
               const Spacer(),
-              Text('OFFLINE READY', style: text.labelSmall),
+              Text('OFFLINE', style: text.labelSmall),
             ],
           ),
         ],
@@ -295,22 +318,26 @@ class _StorageBarPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()..color = trackColor,
-    );
+    canvas.drawRect(Offset.zero & size, Paint()..color = trackColor);
     final audioW = size.width * audioRatio.clamp(0.0, 1.0);
     final videoW = size.width * videoRatio.clamp(0.0, 1.0);
 
     if (audioW > 0) {
-      canvas.drawRect(
-        Rect.fromLTWH(0, 0, audioW, size.height),
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(0, 0, audioW, size.height),
+          const Radius.circular(6),
+        ),
         Paint()..color = audioColor,
       );
     }
     if (videoW > 0) {
-      canvas.drawRect(
-        Rect.fromLTWH(audioW + (audioW > 0 ? 2 : 0), 0, videoW, size.height),
+      final startX = audioW + (audioW > 0 ? 4 : 0);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(startX, 0, videoW, size.height),
+          const Radius.circular(6),
+        ),
         Paint()..color = videoColor,
       );
     }
@@ -334,11 +361,11 @@ class _LegendDot extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 7,
-          height: 7,
+          width: 9,
+          height: 9,
           decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
-        const SizedBox(width: 6),
+        const SizedBox(width: 7),
         Text(label, style: Theme.of(context).textTheme.labelMedium),
       ],
     );
@@ -346,16 +373,23 @@ class _LegendDot extends StatelessWidget {
 }
 
 class _ActiveTransferTile extends ConsumerWidget {
-  const _ActiveTransferTile({required this.task});
+  const _ActiveTransferTile({
+    required this.task,
+    required this.index,
+    required this.count,
+  });
 
   final DownloadTask task;
+  final int index;
+  final int count;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
 
-    final (progress, telemetry, isPaused) = switch (task.status) {
+    final (progress, telemetry, isPausedOrFailed) = switch (task.status) {
       DownloadActive(
         :final progress,
         :final downloadedBytes,
@@ -367,103 +401,103 @@ class _ActiveTransferTile extends ConsumerWidget {
           '${OndaFormatters.bytes(downloadedBytes)} / ${OndaFormatters.bytes(totalBytes)} · ${OndaFormatters.speed(speedBytesPerSec)}',
           false,
         ),
-      DownloadPaused(:final progress, :final downloadedBytes, :final totalBytes) =>
+      DownloadPaused(
+        :final progress,
+        :final downloadedBytes,
+        :final totalBytes,
+      ) =>
         (
           progress,
           'Paused · ${OndaFormatters.bytes(downloadedBytes)} / ${OndaFormatters.bytes(totalBytes)}',
           true,
         ),
+      DownloadFailed(:final message) => (0.0, message, true),
       _ => (0.0, 'Preparing...', false),
     };
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: c.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: c.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    task.item.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: text.titleSmall,
+      padding: EdgeInsets.fromLTRB(16, 0, 16, index < count - 1 ? 3 : 0),
+      child: Material(
+        color: scheme.surfaceContainer,
+        borderRadius: expressiveGroupRadius(index, count),
+        child: Padding(
+          padding: const EdgeInsets.all(15),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      task.item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.titleSmall,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  '${(progress * 100).round()}%',
-                  style: text.labelMedium?.copyWith(color: c.accent),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(999),
-              child: LinearProgressIndicator(
-                value: progress,
-                minHeight: 4,
-                backgroundColor: c.surfaceSubtle,
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  isPaused ? c.warning : c.live,
-                ),
+                  const SizedBox(width: 10),
+                  Text(
+                    '${(progress * 100).round()}%',
+                    style: text.labelMedium?.copyWith(color: scheme.primary),
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                ContentTypePill(type: task.contentType, compact: true),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    telemetry,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: text.labelSmall,
+              const SizedBox(height: 10),
+              LinearProgressIndicator(
+                value: progress > 0 ? progress : null,
+                color: isPausedOrFailed ? c.warning : c.live,
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  ContentTypePill(type: task.contentType, compact: true),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      telemetry,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.labelSmall,
+                    ),
                   ),
-                ),
-                IconButton(
-                  tooltip: isPaused ? 'Resume' : 'Pause',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () {
-                    HapticFeedback.selectionClick();
-                    final notifier = ref.read(downloadsProvider.notifier);
-                    if (isPaused) {
-                      notifier.resume(task.id);
-                    } else {
-                      notifier.pause(task.id);
-                    }
-                  },
-                  icon: Icon(
-                    isPaused ? LucideIcons.play : LucideIcons.pause,
-                    size: 16,
-                    color: c.inkPrimary,
+                  IconButton.filledTonal(
+                    tooltip: isPausedOrFailed ? 'Resume' : 'Pause',
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      final notifier = ref.read(downloadsProvider.notifier);
+                      if (isPausedOrFailed) {
+                        notifier.resume(task.id);
+                      } else {
+                        notifier.pause(task.id);
+                      }
+                    },
+                    style: IconButton.styleFrom(
+                      backgroundColor: scheme.surfaceContainerHigh,
+                      fixedSize: const Size(36, 36),
+                    ),
+                    icon: Icon(
+                      isPausedOrFailed ? LucideIcons.play : LucideIcons.pause,
+                      size: 16,
+                    ),
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Cancel',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () {
-                    HapticFeedback.lightImpact();
-                    ref.read(downloadsProvider.notifier).delete(task.id);
-                  },
-                  icon: Icon(
-                    LucideIcons.x,
-                    size: 16,
-                    color: c.destructive,
+                  const SizedBox(width: 6),
+                  IconButton.filledTonal(
+                    tooltip: 'Cancel',
+                    onPressed: () {
+                      HapticFeedback.lightImpact();
+                      ref.read(downloadsProvider.notifier).delete(task.id);
+                    },
+                    style: IconButton.styleFrom(
+                      backgroundColor: c.destructiveSoft,
+                      foregroundColor: c.destructive,
+                      fixedSize: const Size(36, 36),
+                    ),
+                    icon: const Icon(LucideIcons.x, size: 16),
                   ),
-                ),
-              ],
-            ),
-          ],
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -473,31 +507,37 @@ class _ActiveTransferTile extends ConsumerWidget {
 class _CompletedVaultTile extends ConsumerWidget {
   const _CompletedVaultTile({
     required this.task,
-    required this.showDivider,
+    required this.index,
+    required this.count,
   });
 
   final DownloadTask task;
-  final bool showDivider;
+  final int index;
+  final int count;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final sizeBytes = switch (task.status) {
       DownloadCompleted(:final totalBytes) => totalBytes,
       _ => 0,
     };
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        InkWell(
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, index < count - 1 ? 3 : 0),
+      child: Material(
+        color: scheme.surfaceContainerLow,
+        borderRadius: expressiveGroupRadius(index, count),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
           onTap: () {
             HapticFeedback.lightImpact();
             ref.read(audioPlayerProvider.notifier).playOfflineTask(task);
           },
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+            padding: const EdgeInsets.fromLTRB(12, 11, 10, 11),
             child: Row(
               children: [
                 MediaArtwork(
@@ -506,7 +546,7 @@ class _CompletedVaultTile extends ConsumerWidget {
                   seed: task.item.accentSeed,
                   width: 58,
                   height: 58,
-                  borderRadius: 12,
+                  borderRadius: 16,
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -534,7 +574,7 @@ class _CompletedVaultTile extends ConsumerWidget {
                             size: 12,
                             color: c.inkMuted,
                           ),
-                          const SizedBox(width: 4),
+                          const SizedBox(width: 5),
                           Flexible(
                             child: Text(
                               '${task.qualityLabel} · ${OndaFormatters.bytes(sizeBytes)}',
@@ -556,97 +596,13 @@ class _CompletedVaultTile extends ConsumerWidget {
                   },
                   icon: Icon(
                     LucideIcons.trash2,
-                    size: 17,
+                    size: 18,
                     color: c.inkMuted,
                   ),
                 ),
               ],
             ),
           ),
-        ),
-        if (showDivider)
-          Divider(
-            height: 1,
-            indent: 92,
-            endIndent: 20,
-            color: c.border.withValues(alpha: 0.7),
-          ),
-      ],
-    );
-  }
-}
-
-class _FormatTogglePill extends StatelessWidget {
-  const _FormatTogglePill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.onda;
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected ? c.inkPrimary : c.surfaceSubtle,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                color: selected ? c.canvas : c.inkSecondary,
-                fontSize: 12,
-              ),
-        ),
-      ),
-    );
-  }
-}
-
-class _VaultCategoryChip extends StatelessWidget {
-  const _VaultCategoryChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.onda;
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected ? c.accentSoft : Colors.transparent,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: selected ? c.accent : c.border),
-        ),
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: selected ? c.accent : c.inkSecondary,
-              ),
         ),
       ),
     );

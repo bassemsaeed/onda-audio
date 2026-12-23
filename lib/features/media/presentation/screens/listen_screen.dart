@@ -1,14 +1,13 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/onda_colors.dart';
 import '../../../../core/utils/formatters.dart';
-import '../../../../core/widgets/acoustic_waveform.dart';
 import '../../../../core/widgets/content_type_pill.dart';
+import '../../../../core/widgets/expressive_widgets.dart';
 import '../../../../core/widgets/media_artwork.dart';
-import '../../../../core/widgets/shimmer_skeleton.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
 import '../widgets/download_config_sheet.dart';
@@ -20,14 +19,15 @@ class ListenScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final selectedCategory = ref.watch(discoveryCategoryProvider);
     final feedAsync = ref.watch(discoveryFeedProvider);
 
     return Scaffold(
       body: RefreshIndicator(
-        color: c.accent,
-        backgroundColor: c.surface,
+        color: scheme.primary,
+        backgroundColor: scheme.surfaceContainerHigh,
         onRefresh: () => ref.read(discoveryFeedProvider.notifier).refresh(),
         child: CustomScrollView(
           physics: const BouncingScrollPhysics(
@@ -37,39 +37,60 @@ class ListenScreen extends ConsumerWidget {
             SliverAppBar(
               floating: true,
               snap: true,
+              toolbarHeight: 68,
               backgroundColor: c.canvas,
-              titleSpacing: 20,
+              titleSpacing: 18,
               title: Row(
                 children: [
                   Container(
-                    width: 10,
-                    height: 10,
-                    decoration: BoxDecoration(
-                      color: c.accent,
-                      shape: BoxShape.circle,
+                    width: 34,
+                    height: 34,
+                    decoration: ShapeDecoration(
+                      color: scheme.primaryContainer,
+                      shape: MaterialShapeBorder(
+                        shape: MaterialShapes.cookie7Sided,
+                      ),
+                    ),
+                    child: Icon(
+                      LucideIcons.audioLines,
+                      size: 17,
+                      color: scheme.onPrimaryContainer,
                     ),
                   ),
-                  const SizedBox(width: 9),
+                  const SizedBox(width: 11),
                   Text('Onda', style: text.headlineMedium),
                 ],
               ),
               actions: [
-                IconButton(
-                  tooltip: 'Native Kotlin Stack',
-                  onPressed: () => _showEngineSheet(context, ref),
-                  icon: Icon(
-                    LucideIcons.cpu,
-                    size: 20,
-                    color: c.inkSecondary,
+                IconButton.filledTonal(
+                  tooltip: 'Search',
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    ref.read(activeTabProvider.notifier).setTab(1);
+                  },
+                  style: IconButton.styleFrom(
+                    backgroundColor: scheme.surfaceContainer,
+                    foregroundColor: c.inkPrimary,
                   ),
+                  icon: const Icon(LucideIcons.search, size: 19),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
+                IconButton.filledTonal(
+                  tooltip: 'Native Kotlin Stack',
+                  onPressed: () => _showEngineSheet(context),
+                  style: IconButton.styleFrom(
+                    backgroundColor: scheme.surfaceContainer,
+                    foregroundColor: scheme.primary,
+                  ),
+                  icon: const Icon(LucideIcons.cpu, size: 19),
+                ),
+                const SizedBox(width: 14),
               ],
             ),
 
-            // Category Filter Rail
+            // Category FilterChips
             SliverToBoxAdapter(
-              child: _CategoryRail(
+              child: _CategoryChipRail(
                 selected: selectedCategory,
                 onSelected: (type) {
                   HapticFeedback.selectionClick();
@@ -78,20 +99,14 @@ class ListenScreen extends ConsumerWidget {
               ),
             ),
 
-            // Exhaustive AsyncValue Handling
             ...switch (feedAsync) {
               AsyncLoading() => const [
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(20, 16, 20, 12),
-                      child: ShimmerBox(
-                        width: double.infinity,
-                        height: 210,
-                        borderRadius: 22,
-                      ),
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: LoadingIndicator.contained(),
                     ),
                   ),
-                  SliverToBoxAdapter(child: MediaRowSkeletonList(count: 4)),
                 ],
               AsyncError() => [
                   SliverFillRemaining(
@@ -119,7 +134,7 @@ class ListenScreen extends ConsumerWidget {
                 ),
             },
 
-            const SliverToBoxAdapter(child: SizedBox(height: 168)),
+            const SliverToBoxAdapter(child: SizedBox(height: 190)),
           ],
         ),
       ),
@@ -131,112 +146,121 @@ class ListenScreen extends ConsumerWidget {
     WidgetRef ref,
     List<MediaItem> items,
   ) {
-    final featured = items.first;
+    final text = Theme.of(context).textTheme;
+    final heroItems = items.take(4).toList(growable: false);
     final resumeItems =
         items.where((i) => i.resumeProgress > 0.02).toList(growable: false);
-    final rest = items.skip(1).toList(growable: false);
 
     return [
-      // Featured Audio Hero
+      // Real Material 3 Expressive Weighted Hero Carousel
       SliverToBoxAdapter(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
-          child: _FeaturedAudioHero(item: featured),
-        ),
-      ),
-
-      // Quick Entertainment Mixes Rail (Play entire category in sequence)
-      SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-          child: Text(
-            'INSTANT MIXES',
-            style: Theme.of(context).textTheme.labelSmall,
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 22),
+          child: SizedBox(
+            height: 224,
+            child: CarouselView.weighted(
+              flexWeights: heroItems.length > 1 ? const [7, 2] : const [1],
+              consumeMaxWeight: true,
+              itemSnapping: true,
+              padding: const EdgeInsets.only(right: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(30),
+              ),
+              onTap: (index) {
+                HapticFeedback.mediumImpact();
+                ref
+                    .read(audioPlayerProvider.notifier)
+                    .playLiveAudio(heroItems[index]);
+              },
+              children: heroItems
+                  .map((item) => _HeroCarouselCard(item: item))
+                  .toList(growable: false),
+            ),
           ),
         ),
       ),
+
+      // 2x2 Expressive Organic Shape Mood / Mix Grid
       SliverToBoxAdapter(
-        child: SizedBox(
-          height: 96,
-          child: ListView.separated(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            itemCount: ContentType.values.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 10),
-            itemBuilder: (context, index) {
-              final type = ContentType.values[index];
-              final mixItems = items
-                  .where((i) => i.contentType == type)
-                  .toList(growable: false);
-              return _QuickMixTile(
-                type: type,
-                tracks: mixItems.isNotEmpty ? mixItems : items,
-              );
-            },
-          ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+          child: Text('Instant mixes', style: text.titleLarge),
         ),
       ),
-      const SliverToBoxAdapter(child: SizedBox(height: 22)),
+      SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        sliver: SliverGrid.count(
+          crossAxisCount: 2,
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: 2.15,
+          children: ContentType.values.map((type) {
+            final mixTracks = items
+                .where((i) => i.contentType == type)
+                .toList(growable: false);
+            return _ExpressiveMixCard(
+              type: type,
+              tracks: mixTracks.isNotEmpty ? mixTracks : items,
+            );
+          }).toList(growable: false),
+        ),
+      ),
 
-      // Resume Horizontal Momentum Rail
+      const SliverToBoxAdapter(child: SizedBox(height: 26)),
+
+      // Continue Listening Horizontal Rail
       if (resumeItems.isNotEmpty) ...[
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-            child: Text(
-              'RESUME',
-              style: Theme.of(context).textTheme.labelSmall,
-            ),
+            child: Text('Jump back in', style: text.titleLarge),
           ),
         ),
         SliverToBoxAdapter(
           child: SizedBox(
-            height: 162,
+            height: 158,
             child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
               scrollDirection: Axis.horizontal,
               physics: const BouncingScrollPhysics(),
               itemCount: resumeItems.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 12),
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
               itemBuilder: (context, index) =>
                   _ResumeRailCard(item: resumeItems[index]),
             ),
           ),
         ),
-        const SliverToBoxAdapter(child: SizedBox(height: 24)),
+        const SliverToBoxAdapter(child: SizedBox(height: 26)),
       ],
 
-      // Editorial Up Next List
+      // Grouped Material 3 Expressive Track List
       SliverToBoxAdapter(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
           child: Row(
             children: [
-              Text(
-                'STREAM LIVE AUDIO',
-                style: Theme.of(context).textTheme.labelSmall,
-              ),
+              Text('Stream audio', style: text.titleLarge),
               const Spacer(),
               Text(
-                '${rest.length} tracks',
-                style: Theme.of(context).textTheme.labelSmall,
+                '${items.length}',
+                style: text.labelMedium,
               ),
             ],
           ),
         ),
       ),
       SliverList.builder(
-        itemCount: rest.length,
+        itemCount: items.length,
         itemBuilder: (context, index) => MediaRowTile(
-          item: rest[index],
-          showDivider: index < rest.length - 1,
+          item: items[index],
+          index: index,
+          count: items.length,
         ),
       ),
     ];
   }
 
-  void _showEngineSheet(BuildContext context, WidgetRef ref) {
+  void _showEngineSheet(BuildContext context) {
     HapticFeedback.lightImpact();
     showModalBottomSheet<void>(
       context: context,
@@ -246,8 +270,8 @@ class ListenScreen extends ConsumerWidget {
   }
 }
 
-class _CategoryRail extends StatelessWidget {
-  const _CategoryRail({
+class _CategoryChipRail extends StatelessWidget {
+  const _CategoryChipRail({
     required this.selected,
     required this.onSelected,
   });
@@ -257,13 +281,11 @@ class _CategoryRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.onda;
     final options = <ContentType?>[null, ...ContentType.values];
-
     return SizedBox(
-      height: 44,
+      height: 50,
       child: ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
         itemCount: options.length,
@@ -271,28 +293,11 @@ class _CategoryRail extends StatelessWidget {
         itemBuilder: (context, index) {
           final type = options[index];
           final active = type == selected;
-          final label = type?.label ?? 'All';
-          return GestureDetector(
-            onTap: () => onSelected(type),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              padding: const EdgeInsets.symmetric(horizontal: 15),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: active ? c.inkPrimary : c.surfaceSubtle,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: active ? c.inkPrimary : c.border,
-                ),
-              ),
-              child: Text(
-                label,
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      color: active ? c.canvas : c.inkSecondary,
-                      fontSize: 12.5,
-                    ),
-              ),
-            ),
+          return FilterChip(
+            label: Text(type?.label ?? 'All'),
+            selected: active,
+            showCheckmark: false,
+            onSelected: (_) => onSelected(type),
           );
         },
       ),
@@ -300,8 +305,8 @@ class _CategoryRail extends StatelessWidget {
   }
 }
 
-class _FeaturedAudioHero extends ConsumerWidget {
-  const _FeaturedAudioHero({required this.item});
+class _HeroCarouselCard extends ConsumerWidget {
+  const _HeroCarouselCard({required this.item});
 
   final MediaItem item;
 
@@ -314,145 +319,192 @@ class _FeaturedAudioHero extends ConsumerWidget {
         (s) => s.currentItem?.id == item.id && s.isPlaying,
       ),
     );
-    final progress = ref.watch(
+    final isBuffering = ref.watch(
       audioPlayerProvider.select(
-        (s) => s.currentItem?.id == item.id ? s.progress : item.resumeProgress,
+        (s) => s.currentItem?.id == item.id && s.isBuffering,
       ),
     );
 
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: c.surface,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: c.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              ContentTypePill(type: item.contentType),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: c.liveSoft,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  'AUDIO STREAM',
-                  style: text.labelSmall?.copyWith(
-                    color: c.live,
-                    fontSize: 10,
-                  ),
-                ),
-              ),
-              const Spacer(),
-              Text(
-                OndaFormatters.durationSeconds(item.durationSeconds),
-                style: text.labelMedium,
-              ),
-            ],
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        MediaArtwork(
+          url: item.thumbnailUrl,
+          contentType: item.contentType,
+          seed: item.accentSeed,
+          borderRadius: 0,
+        ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                c.canvas.withValues(alpha: 0.12),
+                c.canvas.withValues(alpha: 0.45),
+                c.canvas.withValues(alpha: 0.94),
+              ],
+            ),
           ),
-          const SizedBox(height: 14),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        ),
+        Padding(
+          padding: const EdgeInsets.all(18),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 210) {
+                return const SizedBox.shrink();
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: ContentTypePill(
+                          type: item.contentType,
+                          compact: true,
+                        ),
+                      ),
+                      if (item.isLive) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2.5,
+                          ),
+                          decoration: ShapeDecoration(
+                            color: c.liveContainer,
+                            shape: const StadiumBorder(),
+                          ),
+                          child: Text(
+                            'LIVE',
+                            style: text.labelSmall?.copyWith(
+                              color: c.live,
+                              fontSize: 10,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const Spacer(),
+                      IconButton.filledTonal(
+                        tooltip: 'Download',
+                        onPressed: () =>
+                            showDownloadConfigSheet(context, item: item),
+                        style: IconButton.styleFrom(
+                          backgroundColor: c.canvas.withValues(alpha: 0.65),
+                          foregroundColor: c.inkPrimary,
+                          fixedSize: const Size(38, 38),
+                        ),
+                        icon: const Icon(LucideIcons.download, size: 17),
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.titleLarge,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              item.isLive
+                                  ? item.channel
+                                  : '${item.channel} · ${OndaFormatters.durationSeconds(item.durationSeconds)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.labelMedium,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      ExpressivePlayButton(
+                        isPlaying: isPlaying,
+                        isBuffering: isBuffering,
+                        size: 52,
+                        onTap: () {
+                          if (isPlaying) {
+                            ref
+                                .read(audioPlayerProvider.notifier)
+                                .togglePlayPause();
+                          } else {
+                            ref
+                                .read(audioPlayerProvider.notifier)
+                                .playLiveAudio(item);
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ExpressiveMixCard extends ConsumerWidget {
+  const _ExpressiveMixCard({
+    required this.type,
+    required this.tracks,
+  });
+
+  final ContentType type;
+  final List<MediaItem> tracks;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.onda;
+    final text = Theme.of(context).textTheme;
+    final (tint, container, _) = ExpressiveTypeEmblem.styleFor(type, c);
+
+    return Material(
+      color: container.withValues(alpha: 0.45),
+      borderRadius: BorderRadius.circular(24),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () {
+          HapticFeedback.mediumImpact();
+          ref.read(audioPlayerProvider.notifier).playList(tracks);
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
             children: [
-              MediaArtwork(
-                url: item.thumbnailUrl,
-                contentType: item.contentType,
-                seed: item.accentSeed,
-                width: 78,
-                height: 78,
-                borderRadius: 16,
-              ),
-              const SizedBox(width: 14),
+              ExpressiveTypeEmblem(type: type, size: 44, iconSize: 18),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      item.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.titleLarge,
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      item.channel,
+                      type.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: text.bodyMedium,
+                      style: text.titleSmall?.copyWith(color: tint),
+                    ),
+                    Text(
+                      '${tracks.length} mix',
+                      style: text.labelSmall,
                     ),
                   ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
-          AcousticWaveform(
-            seed: item.accentSeed,
-            progress: progress,
-            bufferedProgress: (progress + 0.18).clamp(0.0, 1.0),
-            isPlaying: isPlaying,
-            barCount: 44,
-            height: 36,
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: () {
-                    HapticFeedback.mediumImpact();
-                    if (isPlaying) {
-                      ref.read(audioPlayerProvider.notifier).togglePlayPause();
-                    } else {
-                      ref
-                          .read(audioPlayerProvider.notifier)
-                          .playLiveAudio(item);
-                    }
-                  },
-                  style: FilledButton.styleFrom(
-                    backgroundColor: c.accent,
-                    foregroundColor: c.canvas,
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  icon: Icon(
-                    isPlaying ? LucideIcons.pause : LucideIcons.headphones,
-                    size: 17,
-                  ),
-                  label: Text(
-                    isPlaying ? 'Pause Stream' : 'Listen Live',
-                    style: text.labelLarge?.copyWith(
-                      color: c.canvas,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              IconButton(
-                tooltip: 'Download',
-                onPressed: () => showDownloadConfigSheet(context, item: item),
-                style: IconButton.styleFrom(
-                  backgroundColor: c.surfaceSubtle,
-                  foregroundColor: c.inkPrimary,
-                  fixedSize: const Size(48, 48),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: BorderSide(color: c.border),
-                  ),
-                ),
-                icon: const Icon(LucideIcons.download, size: 19),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -465,69 +517,66 @@ class _ResumeRailCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
 
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.lightImpact();
-        ref.read(audioPlayerProvider.notifier).playLiveAudio(item);
-      },
-      child: Container(
-        width: 210,
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: c.surface,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: c.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    return SizedBox(
+      width: 224,
+      child: Material(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(24),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            HapticFeedback.lightImpact();
+            ref.read(audioPlayerProvider.notifier).playLiveAudio(item);
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                MediaArtwork(
-                  url: item.thumbnailUrl,
-                  contentType: item.contentType,
-                  seed: item.accentSeed,
-                  width: 44,
-                  height: 44,
-                  borderRadius: 10,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ContentTypePill(type: item.contentType, compact: true),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${OndaFormatters.durationSeconds(item.durationSeconds - item.resumePositionSeconds)} left',
-                        style: text.labelSmall,
+                Row(
+                  children: [
+                    MediaArtwork(
+                      url: item.thumbnailUrl,
+                      contentType: item.contentType,
+                      seed: item.accentSeed,
+                      width: 48,
+                      height: 48,
+                      borderRadius: 14,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ContentTypePill(
+                            type: item.contentType,
+                            compact: true,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${OndaFormatters.durationSeconds((item.durationSeconds - item.resumePositionSeconds).clamp(0, 999999))} left',
+                            style: text.labelSmall,
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
+                const Spacer(),
+                Text(
+                  item.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.titleSmall,
+                ),
+                const SizedBox(height: 10),
+                LinearProgressIndicator(value: item.resumeProgress),
               ],
             ),
-            const Spacer(),
-            Text(
-              item.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: text.titleSmall,
-            ),
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(999),
-              child: LinearProgressIndicator(
-                value: item.resumeProgress,
-                minHeight: 3,
-                backgroundColor: c.border,
-                valueColor: AlwaysStoppedAnimation<Color>(c.accent),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -548,13 +597,13 @@ class _FeedErrorState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(LucideIcons.wifiOff, size: 32, color: c.inkMuted),
+            Icon(LucideIcons.wifiOff, size: 36, color: c.inkMuted),
             const SizedBox(height: 12),
             Text(
               'Could not load stream feed',
               style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 16),
             FilledButton(
               onPressed: onRetry,
               child: const Text('Retry'),
@@ -578,14 +627,14 @@ class _FeedEmptyState extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(LucideIcons.radio, size: 32, color: c.inkMuted),
+          Icon(LucideIcons.radio, size: 36, color: c.inkMuted),
           const SizedBox(height: 12),
           Text(
-            'No streams in this category',
+            'Nothing here yet',
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 12),
-          TextButton(
+          FilledButton.tonal(
             onPressed: onReset,
             child: const Text('Show All'),
           ),
@@ -600,30 +649,19 @@ class _NativeEngineInfoSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final infoAsync = ref.watch(nativeEngineInfoProvider);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(22, 14, 22, 28),
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Center(
-            child: Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: c.border,
-                borderRadius: BorderRadius.circular(999),
-              ),
-            ),
-          ),
-          const SizedBox(height: 18),
           Row(
             children: [
-              Icon(LucideIcons.cpu, size: 18, color: c.accent),
+              Icon(LucideIcons.cpu, size: 20, color: scheme.primary),
               const SizedBox(width: 10),
               Text('Kotlin Native Engine', style: text.titleLarge),
             ],
@@ -632,15 +670,28 @@ class _NativeEngineInfoSheet extends ConsumerWidget {
           switch (infoAsync) {
             AsyncData(:final value) => Column(
                 children: [
-                  _EngineRow(label: 'Extractor', value: value.extractor),
-                  _EngineRow(label: 'Audio Engine', value: value.player),
-                  _EngineRow(label: 'Downloader', value: value.downloader),
+                  _EngineRow(
+                    label: 'Extractor',
+                    value: value.extractor,
+                    index: 0,
+                  ),
+                  _EngineRow(
+                    label: 'Audio Engine',
+                    value: value.player,
+                    index: 1,
+                  ),
+                  _EngineRow(
+                    label: 'Downloader',
+                    value: value.downloader,
+                    index: 2,
+                  ),
                 ],
               ),
-            _ => const ShimmerBox(
-                width: double.infinity,
-                height: 88,
-                borderRadius: 12,
+            _ => const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(20),
+                  child: LoadingIndicator.contained(),
+                ),
               ),
           },
         ],
@@ -650,24 +701,28 @@ class _NativeEngineInfoSheet extends ConsumerWidget {
 }
 
 class _EngineRow extends StatelessWidget {
-  const _EngineRow({required this.label, required this.value});
+  const _EngineRow({
+    required this.label,
+    required this.value,
+    required this.index,
+  });
 
   final String label;
   final String value;
+  final int index;
 
   @override
   Widget build(BuildContext context) {
-    final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.only(bottom: index < 2 ? 3 : 0),
       child: Container(
         width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: BoxDecoration(
-          color: c.surfaceSubtle,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: c.border),
+          color: scheme.surfaceContainer,
+          borderRadius: expressiveGroupRadius(index, 3),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -675,71 +730,6 @@ class _EngineRow extends StatelessWidget {
             Text(label.toUpperCase(), style: text.labelSmall),
             const SizedBox(height: 3),
             Text(value, style: text.titleSmall),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _QuickMixTile extends ConsumerWidget {
-  const _QuickMixTile({
-    required this.type,
-    required this.tracks,
-  });
-
-  final ContentType type;
-  final List<MediaItem> tracks;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final c = context.onda;
-    final text = Theme.of(context).textTheme;
-    final tint = ContentTypePill.tintFor(type, c);
-
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.mediumImpact();
-        ref.read(audioPlayerProvider.notifier).playList(tracks);
-      },
-      child: Container(
-        width: 152,
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: c.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: tint.withValues(alpha: 0.3)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(color: tint, shape: BoxShape.circle),
-                ),
-                const Spacer(),
-                Icon(LucideIcons.play, size: 14, color: tint),
-              ],
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${type.label} Mix',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.titleSmall,
-                ),
-                Text(
-                  '${tracks.length} live tracks',
-                  style: text.labelSmall,
-                ),
-              ],
-            ),
           ],
         ),
       ),

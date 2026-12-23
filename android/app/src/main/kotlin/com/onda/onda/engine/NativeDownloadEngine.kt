@@ -21,9 +21,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Native Kotlin Coroutines + OkHttp media download engine.
- * Supports downloading any YouTube audio or video stream, organized by
- * content category (lecture, podcast, video, fun), with HTTP Range resume
- * and real-time byte-level telemetry pushed to Flutter over an EventChannel.
+ * Preserves totalBytes on pause/error, handles HTTP 416 completed files cleanly,
+ * matches extractor User-Agent headers, and guards all callbacks after release.
  */
 class NativeDownloadEngine(
     private val context: Context,
@@ -32,12 +31,16 @@ class NativeDownloadEngine(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val knownTotals = ConcurrentHashMap<String, Long>()
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
+    @Volatile
+    private var released = false
     private var eventSink: EventChannel.EventSink? = null
 
     fun startDownload(
@@ -48,25 +51,39 @@ class NativeDownloadEngine(
     ): String {
         val targetFile = resolveTargetFile(category = category, fileName = fileName)
 
-        activeJobs[downloadId]?.cancel()
+        activeJobs.remove(downloadId)?.cancel()
         val job = scope.launch {
+            var resolvedTotal = knownTotals[downloadId] ?: 0L
             try {
                 val existingBytes = if (targetFile.exists()) targetFile.length() else 0L
                 val requestBuilder = Request.Builder()
                     .url(streamUrl)
-                    .addHeader("User-Agent", "OndaAudio/1.0 (Android)")
+                    .addHeader("User-Agent", OndaOkHttpDownloader.USER_AGENT)
 
                 if (existingBytes > 0L) {
                     requestBuilder.addHeader("Range", "bytes=$existingBytes-")
                 }
 
                 client.newCall(requestBuilder.build()).execute().use { response ->
+                    // File already completely downloaded on disk
+                    if (response.code == 416 && existingBytes > 0L) {
+                        emitProgress(
+                            downloadId = downloadId,
+                            status = "completed",
+                            downloadedBytes = existingBytes,
+                            totalBytes = existingBytes,
+                            speedBytesPerSec = 0L,
+                            localPath = targetFile.absolutePath,
+                        )
+                        return@launch
+                    }
+
                     if (!response.isSuccessful && response.code != 206) {
                         emitProgress(
                             downloadId = downloadId,
                             status = "failed",
                             downloadedBytes = existingBytes,
-                            totalBytes = 0L,
+                            totalBytes = resolvedTotal,
                             speedBytesPerSec = 0L,
                             localPath = targetFile.absolutePath,
                             error = "HTTP ${response.code}",
@@ -77,10 +94,13 @@ class NativeDownloadEngine(
                     val isResumed = response.code == 206
                     val body = response.body ?: return@launch
                     val contentLength = body.contentLength()
-                    val totalBytes = if (contentLength > 0L) {
+                    resolvedTotal = if (contentLength > 0L) {
                         if (isResumed) existingBytes + contentLength else contentLength
                     } else {
-                        0L
+                        resolvedTotal
+                    }
+                    if (resolvedTotal > 0L) {
+                        knownTotals[downloadId] = resolvedTotal
                     }
 
                     var downloaded = if (isResumed) existingBytes else 0L
@@ -88,7 +108,7 @@ class NativeDownloadEngine(
                     var bytesSinceLastEmit = 0L
 
                     FileOutputStream(targetFile, isResumed).use { output ->
-                        val buffer = ByteArray(16 * 1024)
+                        val buffer = ByteArray(32 * 1024)
                         body.byteStream().use { input ->
                             while (isActive) {
                                 val read = input.read(buffer)
@@ -105,7 +125,7 @@ class NativeDownloadEngine(
                                         downloadId = downloadId,
                                         status = "downloading",
                                         downloadedBytes = downloaded,
-                                        totalBytes = totalBytes,
+                                        totalBytes = resolvedTotal,
                                         speedBytesPerSec = speed,
                                         localPath = targetFile.absolutePath,
                                     )
@@ -117,11 +137,12 @@ class NativeDownloadEngine(
                     }
 
                     if (isActive) {
+                        knownTotals.remove(downloadId)
                         emitProgress(
                             downloadId = downloadId,
                             status = "completed",
                             downloadedBytes = downloaded,
-                            totalBytes = if (totalBytes > 0L) totalBytes else downloaded,
+                            totalBytes = if (resolvedTotal > 0L) resolvedTotal else downloaded,
                             speedBytesPerSec = 0L,
                             localPath = targetFile.absolutePath,
                         )
@@ -132,7 +153,7 @@ class NativeDownloadEngine(
                     downloadId = downloadId,
                     status = "paused",
                     downloadedBytes = if (targetFile.exists()) targetFile.length() else 0L,
-                    totalBytes = 0L,
+                    totalBytes = resolvedTotal,
                     speedBytesPerSec = 0L,
                     localPath = targetFile.absolutePath,
                 )
@@ -141,7 +162,7 @@ class NativeDownloadEngine(
                     downloadId = downloadId,
                     status = "failed",
                     downloadedBytes = if (targetFile.exists()) targetFile.length() else 0L,
-                    totalBytes = 0L,
+                    totalBytes = resolvedTotal,
                     speedBytesPerSec = 0L,
                     localPath = targetFile.absolutePath,
                     error = e.message ?: "Download failed",
@@ -161,14 +182,19 @@ class NativeDownloadEngine(
 
     fun deleteDownload(downloadId: String, localPath: String?): Boolean {
         activeJobs.remove(downloadId)?.cancel()
+        knownTotals.remove(downloadId)
         if (localPath.isNullOrBlank()) return true
         val file = File(localPath)
         return !file.exists() || file.delete()
     }
 
     fun release() {
+        released = true
         scope.cancel()
         activeJobs.clear()
+        knownTotals.clear()
+        mainHandler.removeCallbacksAndMessages(null)
+        eventSink = null
     }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
@@ -181,7 +207,10 @@ class NativeDownloadEngine(
 
     private fun resolveTargetFile(category: String, fileName: String): File {
         val safeCategory = category.replace(Regex("[^a-zA-Z0-9_-]"), "").ifEmpty { "general" }
-        val safeFileName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(120)
+        val safeFileName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .trimStart('.')
+            .ifEmpty { "onda_media.m4a" }
+            .take(120)
         val baseDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "Onda/$safeCategory")
         if (!baseDir.exists()) {
             baseDir.mkdirs()
@@ -198,7 +227,7 @@ class NativeDownloadEngine(
         localPath: String,
         error: String? = null,
     ) {
-        val sink = eventSink ?: return
+        if (released || eventSink == null) return
         val payload = mapOf(
             "downloadId" to downloadId,
             "status" to status,
@@ -208,6 +237,10 @@ class NativeDownloadEngine(
             "localPath" to localPath,
             "error" to error,
         )
-        mainHandler.post { sink.success(payload) }
+        mainHandler.post {
+            if (!released) {
+                eventSink?.success(payload)
+            }
+        }
     }
 }

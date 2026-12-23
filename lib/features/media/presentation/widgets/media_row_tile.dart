@@ -6,27 +6,33 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/onda_colors.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/content_type_pill.dart';
+import '../../../../core/widgets/expressive_widgets.dart';
 import '../../../../core/widgets/media_artwork.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
 import 'add_to_list_sheet.dart';
 import 'download_config_sheet.dart';
 
-/// Editorial, hairline-separated media row — tap to stream live audio,
-/// tap Download to save Audio/Video, or tap + to add to List / Play Next.
+/// Material 3 Expressive grouped tonal media row.
+/// Uses outer/inner sculpted radii inside `surfaceContainer` instead of thin hairlines.
 class MediaRowTile extends ConsumerWidget {
   const MediaRowTile({
     super.key,
     required this.item,
-    this.showDivider = true,
+    this.index = 0,
+    this.count = 1,
+    this.showDivider = false,
   });
 
   final MediaItem item;
+  final int index;
+  final int count;
   final bool showDivider;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
 
     final isCurrent = ref.watch(
@@ -38,10 +44,21 @@ class MediaRowTile extends ConsumerWidget {
       ),
     );
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        InkWell(
+    final radius = expressiveGroupRadius(index, count);
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        0,
+        16,
+        index < count - 1 ? 3 : 0,
+      ),
+      child: Material(
+        color: isCurrent ? scheme.primaryContainer.withValues(alpha: 0.42) : scheme.surfaceContainerLow,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          borderRadius: radius,
           onTap: () {
             HapticFeedback.lightImpact();
             if (isCurrent) {
@@ -52,9 +69,8 @@ class MediaRowTile extends ConsumerWidget {
           },
           onLongPress: () => _showQuickActions(context, ref),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+            padding: const EdgeInsets.fromLTRB(12, 11, 8, 11),
             child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Stack(
                   children: [
@@ -64,22 +80,22 @@ class MediaRowTile extends ConsumerWidget {
                       seed: item.accentSeed,
                       width: 66,
                       height: 66,
-                      borderRadius: 12,
+                      borderRadius: 18,
                     ),
                     if (isCurrent)
                       Positioned.fill(
                         child: Container(
                           decoration: BoxDecoration(
-                            color: c.canvas.withValues(alpha: 0.62),
-                            borderRadius: BorderRadius.circular(12),
+                            color: c.canvas.withValues(alpha: 0.6),
+                            borderRadius: BorderRadius.circular(18),
                           ),
                           child: Center(
                             child: Icon(
                               isPlaying
                                   ? LucideIcons.audioLines
                                   : LucideIcons.play,
-                              size: 22,
-                              color: c.accent,
+                              size: 24,
+                              color: scheme.primary,
                             ),
                           ),
                         ),
@@ -89,18 +105,22 @@ class MediaRowTile extends ConsumerWidget {
                       bottom: 4,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 5,
+                          horizontal: 6,
                           vertical: 2,
                         ),
-                        decoration: BoxDecoration(
-                          color: c.canvas.withValues(alpha: 0.84),
-                          borderRadius: BorderRadius.circular(5),
+                        decoration: ShapeDecoration(
+                          color: c.canvas.withValues(alpha: 0.85),
+                          shape: const StadiumBorder(),
                         ),
                         child: Text(
-                          OndaFormatters.durationSeconds(item.durationSeconds),
+                          item.isLive
+                              ? 'LIVE'
+                              : OndaFormatters.durationSeconds(
+                                  item.durationSeconds,
+                                ),
                           style: text.labelSmall?.copyWith(
-                            color: c.inkPrimary,
-                            fontSize: 10,
+                            color: item.isLive ? c.live : c.inkPrimary,
+                            fontSize: 9.5,
                           ),
                         ),
                       ),
@@ -117,10 +137,10 @@ class MediaRowTile extends ConsumerWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: text.titleMedium?.copyWith(
-                          color: isCurrent ? c.accent : c.inkPrimary,
+                          color: isCurrent ? scheme.primary : c.inkPrimary,
                         ),
                       ),
-                      const SizedBox(height: 5),
+                      const SizedBox(height: 6),
                       Row(
                         children: [
                           ContentTypePill(
@@ -141,64 +161,49 @@ class MediaRowTile extends ConsumerWidget {
                     ],
                   ),
                 ),
-                const SizedBox(width: 4),
                 IconButton(
                   tooltip: 'Save to List',
-                  visualDensity: VisualDensity.compact,
                   onPressed: () => showAddToListSheet(context, item: item),
                   icon: Icon(
                     LucideIcons.listPlus,
-                    size: 18,
+                    size: 19,
                     color: c.inkSecondary,
                   ),
                 ),
-                IconButton(
+                IconButton.filledTonal(
                   tooltip: 'Download',
                   onPressed: () => showDownloadConfigSheet(context, item: item),
                   style: IconButton.styleFrom(
-                    backgroundColor: c.surfaceSubtle,
-                    foregroundColor: c.inkSecondary,
-                    fixedSize: const Size(36, 36),
+                    backgroundColor: scheme.surfaceContainerHigh,
+                    foregroundColor: c.inkPrimary,
+                    fixedSize: const Size(40, 40),
                   ),
-                  icon: const Icon(LucideIcons.download, size: 16),
+                  icon: const Icon(LucideIcons.download, size: 17),
                 ),
               ],
             ),
           ),
         ),
-        if (showDivider)
-          Divider(
-            height: 1,
-            indent: 100,
-            endIndent: 20,
-            color: c.border.withValues(alpha: 0.7),
-          ),
-      ],
+      ),
     );
   }
 
   void _showQuickActions(BuildContext context, WidgetRef ref) {
     HapticFeedback.mediumImpact();
-    final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
       builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: c.border,
-                borderRadius: BorderRadius.circular(999),
-              ),
-            ),
-            const SizedBox(height: 14),
             ListTile(
-              leading: Icon(LucideIcons.listEnd, color: c.accent),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              leading: Icon(LucideIcons.listEnd, color: scheme.primary),
               title: const Text('Play Next'),
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -206,7 +211,10 @@ class MediaRowTile extends ConsumerWidget {
               },
             ),
             ListTile(
-              leading: Icon(LucideIcons.listPlus, color: c.inkPrimary),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              leading: const Icon(LucideIcons.listPlus),
               title: const Text('Save to List'),
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -214,7 +222,10 @@ class MediaRowTile extends ConsumerWidget {
               },
             ),
             ListTile(
-              leading: Icon(LucideIcons.download, color: c.inkPrimary),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              leading: const Icon(LucideIcons.download),
               title: const Text('Download Audio / Video'),
               onTap: () {
                 Navigator.of(ctx).pop();

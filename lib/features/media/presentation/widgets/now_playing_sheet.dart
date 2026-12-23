@@ -7,6 +7,7 @@ import '../../../../core/theme/onda_colors.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/acoustic_waveform.dart';
 import '../../../../core/widgets/content_type_pill.dart';
+import '../../../../core/widgets/expressive_widgets.dart';
 import '../../../../core/widgets/media_artwork.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
@@ -20,6 +21,7 @@ Future<void> showNowPlayingSheet(BuildContext context) {
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
+    showDragHandle: false,
     backgroundColor: Colors.transparent,
     builder: (_) => const NowPlayingSheet(),
   );
@@ -33,6 +35,7 @@ class NowPlayingSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final state = ref.watch(audioPlayerProvider);
     final item = state.currentItem;
@@ -45,30 +48,48 @@ class NowPlayingSheet extends ConsumerWidget {
         .where((b) => b.trackId == item.id)
         .toList(growable: false);
 
+    final accentTint = ContentTypePill.tintFor(item.contentType, c);
+    final accentContainer = ContentTypePill.containerFor(item.contentType, c);
+
+    final loopStartRatio = state.abLoopStart != null && state.duration.inMilliseconds > 0
+        ? state.abLoopStart!.inMilliseconds / state.duration.inMilliseconds
+        : null;
+    final loopEndRatio = state.abLoopEnd != null && state.duration.inMilliseconds > 0
+        ? state.abLoopEnd!.inMilliseconds / state.duration.inMilliseconds
+        : null;
+
     return Container(
       decoration: BoxDecoration(
-        color: c.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        border: Border(top: BorderSide(color: c.border)),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color.lerp(c.canvas, accentContainer, 0.55)!,
+            c.surface,
+            c.canvas,
+          ],
+        ),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(36)),
       ),
       child: SafeArea(
         top: false,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+          padding: const EdgeInsets.fromLTRB(22, 12, 22, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              // Expressive drag handle
               Container(
-                width: 38,
+                width: 40,
                 height: 4,
-                decoration: BoxDecoration(
-                  color: c.border,
-                  borderRadius: BorderRadius.circular(999),
+                decoration: ShapeDecoration(
+                  color: c.inkMuted.withValues(alpha: 0.45),
+                  shape: const StadiumBorder(),
                 ),
               ),
               const SizedBox(height: 14),
 
-              // Top telemetry & quick actions
+              // Top status & action bar
               Row(
                 children: [
                   _SourcePill(
@@ -78,25 +99,27 @@ class NowPlayingSheet extends ConsumerWidget {
                   const SizedBox(width: 8),
                   ContentTypePill(type: item.contentType, compact: true),
                   const Spacer(),
-                  IconButton(
+                  IconButton.filledTonal(
                     tooltip: 'Save to List',
                     onPressed: () => showAddToListSheet(context, item: item),
-                    icon: Icon(
-                      LucideIcons.listPlus,
-                      size: 20,
-                      color: c.inkPrimary,
+                    style: IconButton.styleFrom(
+                      backgroundColor: scheme.surfaceContainerHigh,
+                      foregroundColor: c.inkPrimary,
                     ),
+                    icon: const Icon(LucideIcons.listPlus, size: 19),
                   ),
-                  IconButton(
+                  const SizedBox(width: 6),
+                  IconButton.filledTonal(
                     tooltip: 'Download',
                     onPressed: () =>
                         showDownloadConfigSheet(context, item: item),
-                    icon: Icon(
-                      LucideIcons.download,
-                      size: 19,
-                      color: c.inkPrimary,
+                    style: IconButton.styleFrom(
+                      backgroundColor: scheme.surfaceContainerHigh,
+                      foregroundColor: c.inkPrimary,
                     ),
+                    icon: const Icon(LucideIcons.download, size: 18),
                   ),
+                  const SizedBox(width: 6),
                   IconButton(
                     tooltip: 'Close',
                     onPressed: () => Navigator.of(context).pop(),
@@ -108,20 +131,19 @@ class NowPlayingSheet extends ConsumerWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 18),
 
-              // Hero Artwork
+              // Full-width Expressive Hero Artwork
               Hero(
                 tag: 'artwork_${item.id}',
                 child: Container(
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(22),
+                    borderRadius: BorderRadius.circular(30),
                     boxShadow: [
                       BoxShadow(
-                        color: ContentTypePill.tintFor(item.contentType, c)
-                            .withValues(alpha: 0.2),
-                        blurRadius: 34,
-                        offset: const Offset(0, 12),
+                        color: accentTint.withValues(alpha: 0.24),
+                        blurRadius: 40,
+                        offset: const Offset(0, 14),
                       ),
                     ],
                   ),
@@ -131,12 +153,12 @@ class NowPlayingSheet extends ConsumerWidget {
                       url: item.thumbnailUrl,
                       contentType: item.contentType,
                       seed: item.accentSeed,
-                      borderRadius: 22,
+                      borderRadius: 30,
                     ),
                   ),
                 ),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 22),
 
               // Title & Channel
               Align(
@@ -150,35 +172,36 @@ class NowPlayingSheet extends ConsumerWidget {
                       overflow: TextOverflow.ellipsis,
                       style: text.headlineSmall,
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 5),
                     Text(
                       item.channel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: text.bodyMedium,
+                      style: text.bodyMedium?.copyWith(color: accentTint),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 20),
 
-              // Interactive Acoustic Waveform Scrubber
+              // Interactive Waveform with A-B Loop Range Highlight
               AcousticWaveform(
                 seed: item.accentSeed,
                 progress: state.progress,
                 bufferedProgress: state.bufferedProgress,
+                loopStartProgress: loopStartRatio,
+                loopEndProgress: loopEndRatio,
                 isPlaying: state.isPlaying,
                 barCount: 52,
-                height: 50,
+                height: 56,
                 onSeek: (ratio) {
                   final targetMs =
                       (state.duration.inMilliseconds * ratio).round();
                   notifier.seekTo(Duration(milliseconds: targetMs));
                 },
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
 
-              // Tabular Timecodes + A-B indicator
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -187,11 +210,21 @@ class NowPlayingSheet extends ConsumerWidget {
                     style: text.labelMedium,
                   ),
                   if (state.abLoopStart != null)
-                    Text(
-                      state.abLoopEnd != null
-                          ? 'A–B ${OndaFormatters.duration(state.abLoopStart!)}–${OndaFormatters.duration(state.abLoopEnd!)}'
-                          : 'A ${OndaFormatters.duration(state.abLoopStart!)} → tap B',
-                      style: text.labelSmall?.copyWith(color: c.accent),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: ShapeDecoration(
+                        color: c.liveContainer,
+                        shape: const StadiumBorder(),
+                      ),
+                      child: Text(
+                        state.abLoopEnd != null
+                            ? 'A–B ${OndaFormatters.duration(state.abLoopStart!)}–${OndaFormatters.duration(state.abLoopEnd!)}'
+                            : 'A ${OndaFormatters.duration(state.abLoopStart!)} → tap B',
+                        style: text.labelSmall?.copyWith(color: c.live),
+                      ),
                     ),
                   Text(
                     '-${OndaFormatters.duration(state.duration - state.position)}',
@@ -199,25 +232,26 @@ class NowPlayingSheet extends ConsumerWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 20),
 
-              // Primary Transport Cluster (Prev / -15s / Play / +30s / Next)
+              // Expressive Transport Controls (Prev / -15s / Morphing Cookie Play / +30s / Next)
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  IconButton(
+                  IconButton.filledTonal(
                     tooltip: 'Previous',
                     onPressed: () {
                       HapticFeedback.selectionClick();
                       notifier.skipPrevious();
                     },
-                    icon: Icon(
-                      LucideIcons.skipBack,
-                      size: 22,
-                      color: state.hasPrevious ? c.inkPrimary : c.inkMuted,
+                    style: IconButton.styleFrom(
+                      backgroundColor: scheme.surfaceContainer,
+                      foregroundColor:
+                          state.hasPrevious ? c.inkPrimary : c.inkMuted,
                     ),
+                    icon: const Icon(LucideIcons.skipBack, size: 20),
                   ),
-                  _TransportIconButton(
+                  _SeekButton(
                     icon: LucideIcons.rotateCcw,
                     label: '15s',
                     onTap: () {
@@ -225,44 +259,15 @@ class NowPlayingSheet extends ConsumerWidget {
                       notifier.seekBy(const Duration(seconds: -15));
                     },
                   ),
-                  GestureDetector(
-                    onTap: () {
-                      HapticFeedback.mediumImpact();
-                      notifier.togglePlayPause();
-                    },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      width: 68,
-                      height: 68,
-                      decoration: BoxDecoration(
-                        color: c.accent,
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: c.accent.withValues(alpha: 0.34),
-                            blurRadius: 22,
-                            offset: const Offset(0, 8),
-                          ),
-                        ],
-                      ),
-                      child: state.isBuffering
-                          ? Padding(
-                              padding: const EdgeInsets.all(20),
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.6,
-                                color: c.canvas,
-                              ),
-                            )
-                          : Icon(
-                              state.isPlaying
-                                  ? LucideIcons.pause
-                                  : LucideIcons.play,
-                              size: 28,
-                              color: c.canvas,
-                            ),
-                    ),
+                  ExpressivePlayButton(
+                    isPlaying: state.isPlaying,
+                    isBuffering: state.isBuffering,
+                    size: 80,
+                    backgroundColor: accentTint,
+                    foregroundColor: c.canvas,
+                    onTap: notifier.togglePlayPause,
                   ),
-                  _TransportIconButton(
+                  _SeekButton(
                     icon: LucideIcons.rotateCw,
                     label: '30s',
                     onTap: () {
@@ -270,7 +275,7 @@ class NowPlayingSheet extends ConsumerWidget {
                       notifier.seekBy(const Duration(seconds: 30));
                     },
                   ),
-                  IconButton(
+                  IconButton.filledTonal(
                     tooltip: 'Next',
                     onPressed: state.hasNext
                         ? () {
@@ -278,23 +283,23 @@ class NowPlayingSheet extends ConsumerWidget {
                             notifier.skipNext();
                           }
                         : null,
-                    icon: Icon(
-                      LucideIcons.skipForward,
-                      size: 22,
-                      color: state.hasNext ? c.inkPrimary : c.inkMuted,
+                    style: IconButton.styleFrom(
+                      backgroundColor: scheme.surfaceContainer,
+                      foregroundColor:
+                          state.hasNext ? c.inkPrimary : c.inkMuted,
                     ),
+                    icon: const Icon(LucideIcons.skipForward, size: 20),
                   ),
                 ],
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 24),
 
-              // Playback Speed Segmented Bar
+              // Tonal Connected Speed Selector
               Container(
                 padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: c.surfaceSubtle,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: c.border),
+                decoration: ShapeDecoration(
+                  color: scheme.surfaceContainer,
+                  shape: const StadiumBorder(),
                 ),
                 child: Row(
                   children: _speeds.map((spd) {
@@ -306,22 +311,22 @@ class NowPlayingSheet extends ConsumerWidget {
                           notifier.setSpeed(spd);
                         },
                         child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 140),
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: BoxDecoration(
+                          duration: const Duration(milliseconds: 160),
+                          padding: const EdgeInsets.symmetric(vertical: 9),
+                          decoration: ShapeDecoration(
                             color: selected
-                                ? c.surfaceHighlight
+                                ? accentContainer
                                 : Colors.transparent,
-                            borderRadius: BorderRadius.circular(10),
+                            shape: const StadiumBorder(),
                           ),
                           child: Center(
                             child: Text(
                               '${spd == spd.roundToDouble() ? spd.toStringAsFixed(0) : spd}×',
                               style: text.labelMedium?.copyWith(
-                                color: selected ? c.accent : c.inkSecondary,
+                                color: selected ? accentTint : c.inkSecondary,
                                 fontWeight: selected
                                     ? FontWeight.w700
-                                    : FontWeight.w500,
+                                    : FontWeight.w600,
                               ),
                             ),
                           ),
@@ -333,13 +338,12 @@ class NowPlayingSheet extends ConsumerWidget {
               ),
               const SizedBox(height: 10),
 
-              // Native Android EQ Presets (Studio / Voice+ / Bass / Night)
+              // Tonal Connected Native EQ Selector
               Container(
                 padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: c.surfaceSubtle,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: c.border),
+                decoration: ShapeDecoration(
+                  color: scheme.surfaceContainer,
+                  shape: const StadiumBorder(),
                 ),
                 child: Row(
                   children: EqPreset.values.map((preset) {
@@ -351,22 +355,20 @@ class NowPlayingSheet extends ConsumerWidget {
                           notifier.setEqPreset(preset);
                         },
                         child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 140),
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: BoxDecoration(
+                          duration: const Duration(milliseconds: 160),
+                          padding: const EdgeInsets.symmetric(vertical: 9),
+                          decoration: ShapeDecoration(
                             color: selected
-                                ? c.surfaceHighlight
+                                ? c.liveContainer
                                 : Colors.transparent,
-                            borderRadius: BorderRadius.circular(10),
+                            shape: const StadiumBorder(),
                           ),
                           child: Center(
                             child: Text(
                               preset.label,
                               style: text.labelSmall?.copyWith(
                                 color: selected ? c.live : c.inkSecondary,
-                                fontWeight: selected
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                           ),
@@ -376,20 +378,20 @@ class NowPlayingSheet extends ConsumerWidget {
                   }).toList(growable: false),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
 
-              // Compact Tool Row: Pin Moment, A-B Loop, Sleep Timer, Queue
+              // 4-Tile Expressive Tool Cluster
               Row(
                 children: [
                   Expanded(
-                    child: _UtilityPillButton(
+                    child: _UtilityTile(
                       icon: LucideIcons.bookmarkPlus,
                       label: 'Pin',
                       active: false,
                       onTap: () {
                         HapticFeedback.mediumImpact();
                         ref.read(bookmarksProvider.notifier).addBookmark(
-                              trackId: item.id,
+                              track: item,
                               position: state.position,
                             );
                       },
@@ -397,7 +399,7 @@ class NowPlayingSheet extends ConsumerWidget {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: _UtilityPillButton(
+                    child: _UtilityTile(
                       icon: LucideIcons.repeat,
                       label: state.isAbLoopActive
                           ? 'A–B On'
@@ -411,7 +413,7 @@ class NowPlayingSheet extends ConsumerWidget {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: _UtilityPillButton(
+                    child: _UtilityTile(
                       icon: LucideIcons.moon,
                       label: state.sleepAtEndOfTrack
                           ? 'End'
@@ -427,7 +429,7 @@ class NowPlayingSheet extends ConsumerWidget {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: _UtilityPillButton(
+                    child: _UtilityTile(
                       icon: LucideIcons.listOrdered,
                       label: 'Queue',
                       active: state.queue.length > 1,
@@ -437,50 +439,32 @@ class NowPlayingSheet extends ConsumerWidget {
                 ],
               ),
 
-              // Track Bookmarks Rail (if any moments are pinned)
               if (trackBookmarks.isNotEmpty) ...[
-                const SizedBox(height: 14),
+                const SizedBox(height: 16),
                 SizedBox(
-                  height: 34,
+                  height: 36,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: trackBookmarks.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (context, index) {
                       final bm = trackBookmarks[index];
-                      return GestureDetector(
-                        onTap: () {
+                      return InputChip(
+                        avatar: Icon(
+                          LucideIcons.bookmark,
+                          size: 13,
+                          color: scheme.primary,
+                        ),
+                        label: Text(
+                          '${OndaFormatters.duration(bm.position)} · ${bm.label}',
+                        ),
+                        onPressed: () {
                           HapticFeedback.selectionClick();
                           notifier.seekTo(bm.position);
                         },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 11),
-                          decoration: BoxDecoration(
-                            color: c.accentSoft,
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: c.accent.withValues(alpha: 0.4),
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                OndaFormatters.duration(bm.position),
-                                style: text.labelSmall?.copyWith(
-                                  color: c.accent,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                bm.label,
-                                style: text.labelSmall?.copyWith(
-                                  color: c.inkPrimary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                        onDeleted: () => ref
+                            .read(bookmarksProvider.notifier)
+                            .deleteBookmark(bm.id),
                       );
                     },
                   ),
@@ -529,13 +513,13 @@ class _SourcePill extends StatelessWidget {
         isBuffering ? c.warning : (isOffline ? c.inkSecondary : c.live);
     final label = isBuffering
         ? 'BUFFERING'
-        : (isOffline ? 'VAULT OFFLINE' : 'BACKGROUND LIVE');
+        : (isOffline ? 'OFFLINE' : 'BACKGROUND LIVE');
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(999),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
+      decoration: ShapeDecoration(
+        color: color.withValues(alpha: 0.16),
+        shape: const StadiumBorder(),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -559,8 +543,8 @@ class _SourcePill extends StatelessWidget {
   }
 }
 
-class _TransportIconButton extends StatelessWidget {
-  const _TransportIconButton({
+class _SeekButton extends StatelessWidget {
+  const _SeekButton({
     required this.icon,
     required this.label,
     required this.onTap,
@@ -574,14 +558,14 @@ class _TransportIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.onda;
     return InkWell(
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(18),
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 21, color: c.inkPrimary),
+            Icon(icon, size: 22, color: c.inkPrimary),
             const SizedBox(height: 3),
             Text(label, style: Theme.of(context).textTheme.labelSmall),
           ],
@@ -591,8 +575,8 @@ class _TransportIconButton extends StatelessWidget {
   }
 }
 
-class _UtilityPillButton extends StatelessWidget {
-  const _UtilityPillButton({
+class _UtilityTile extends StatelessWidget {
+  const _UtilityTile({
     required this.icon,
     required this.label,
     required this.active,
@@ -607,35 +591,35 @@ class _UtilityPillButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.onda;
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-        decoration: BoxDecoration(
-          color: active ? c.accentSoft : c.surfaceSubtle,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: active ? c.accent : c.border),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 16,
-              color: active ? c.accent : c.inkSecondary,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: active ? c.accent : c.inkPrimary,
-                    fontSize: 10.5,
-                  ),
-            ),
-          ],
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: active ? scheme.primaryContainer : scheme.surfaceContainer,
+      borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 18,
+                color: active ? scheme.onPrimaryContainer : c.inkSecondary,
+              ),
+              const SizedBox(height: 5),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: active ? scheme.onPrimaryContainer : c.inkPrimary,
+                      fontSize: 11,
+                    ),
+              ),
+            ],
+          ),
         ),
       ),
     );

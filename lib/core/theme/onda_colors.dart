@@ -1,8 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Calibrated 90/10 dark-first color system for Onda.
-/// 90% warm obsidian neutrals with subtle tonal elevation;
-/// 10% purposeful acoustic vermilion and semantic telemetry accents.
+/// Material 3 Expressive tonal dark palette for Onda.
+/// Uses layered tonal containers instead of flat grey boxes + wireframe borders.
 @immutable
 class OndaColors extends ThemeExtension<OndaColors> {
   const OndaColors({
@@ -15,13 +14,20 @@ class OndaColors extends ThemeExtension<OndaColors> {
     required this.inkSecondary,
     required this.inkMuted,
     required this.accent,
+    required this.accentContainer,
+    required this.onAccentContainer,
     required this.live,
+    required this.liveContainer,
     required this.warning,
     required this.destructive,
     required this.lectureTint,
+    required this.lectureContainer,
     required this.podcastTint,
+    required this.podcastContainer,
     required this.videoTint,
+    required this.videoContainer,
     required this.funTint,
+    required this.funContainer,
   });
 
   final Color canvas;
@@ -33,37 +39,51 @@ class OndaColors extends ThemeExtension<OndaColors> {
   final Color inkSecondary;
   final Color inkMuted;
   final Color accent;
+  final Color accentContainer;
+  final Color onAccentContainer;
   final Color live;
+  final Color liveContainer;
   final Color warning;
   final Color destructive;
   final Color lectureTint;
+  final Color lectureContainer;
   final Color podcastTint;
+  final Color podcastContainer;
   final Color videoTint;
+  final Color videoContainer;
   final Color funTint;
+  final Color funContainer;
 
   static const dark = OndaColors(
-    canvas: Color(0xFF0D0E11),
-    surface: Color(0xFF15171C),
-    surfaceSubtle: Color(0xFF1D2027),
-    surfaceHighlight: Color(0xFF262A34),
-    border: Color(0xFF282C36),
-    inkPrimary: Color(0xFFF2F0EC),
-    inkSecondary: Color(0xFF9B9EA8),
-    inkMuted: Color(0xFF666A76),
-    accent: Color(0xFFE87A48),
-    live: Color(0xFF34C78A),
-    warning: Color(0xFFE5B55C),
-    destructive: Color(0xFFE05D5D),
-    lectureTint: Color(0xFF6B9BF2),
-    podcastTint: Color(0xFFE87A48),
-    videoTint: Color(0xFF34C78A),
-    funTint: Color(0xFFD182E8),
+    canvas: Color(0xFF100E13),
+    surface: Color(0xFF19161E),
+    surfaceSubtle: Color(0xFF231F2A),
+    surfaceHighlight: Color(0xFF2E2937),
+    border: Color(0xFF393343),
+    inkPrimary: Color(0xFFF6F1F5),
+    inkSecondary: Color(0xFFC8BFCF),
+    inkMuted: Color(0xFF938A9B),
+    accent: Color(0xFFFFB599),
+    accentContainer: Color(0xFF6B2A10),
+    onAccentContainer: Color(0xFFFFDBCE),
+    live: Color(0xFF7CE0B6),
+    liveContainer: Color(0xFF104A36),
+    warning: Color(0xFFF2C96B),
+    destructive: Color(0xFFFF8989),
+    lectureTint: Color(0xFFA9C7FF),
+    lectureContainer: Color(0xFF1C3566),
+    podcastTint: Color(0xFFFFB599),
+    podcastContainer: Color(0xFF5A2510),
+    videoTint: Color(0xFF7CE0B6),
+    videoContainer: Color(0xFF124634),
+    funTint: Color(0xFFE3B8FF),
+    funContainer: Color(0xFF472162),
   );
 
-  Color get accentSoft => accent.withValues(alpha: 0.14);
-  Color get liveSoft => live.withValues(alpha: 0.14);
-  Color get warningSoft => warning.withValues(alpha: 0.14);
-  Color get destructiveSoft => destructive.withValues(alpha: 0.14);
+  Color get accentSoft => accent.withValues(alpha: 0.16);
+  Color get liveSoft => live.withValues(alpha: 0.16);
+  Color get warningSoft => warning.withValues(alpha: 0.16);
+  Color get destructiveSoft => destructive.withValues(alpha: 0.16);
 
   @override
   OndaColors copyWith({
@@ -76,13 +96,20 @@ class OndaColors extends ThemeExtension<OndaColors> {
     Color? inkSecondary,
     Color? inkMuted,
     Color? accent,
+    Color? accentContainer,
+    Color? onAccentContainer,
     Color? live,
+    Color? liveContainer,
     Color? warning,
     Color? destructive,
     Color? lectureTint,
+    Color? lectureContainer,
     Color? podcastTint,
+    Color? podcastContainer,
     Color? videoTint,
+    Color? videoContainer,
     Color? funTint,
+    Color? funContainer,
   }) {
     return OndaColors(
       canvas: canvas ?? this.canvas,
@@ -94,13 +121,20 @@ class OndaColors extends ThemeExtension<OndaColors> {
       inkSecondary: inkSecondary ?? this.inkSecondary,
       inkMuted: inkMuted ?? this.inkMuted,
       accent: accent ?? this.accent,
+      accentContainer: accentContainer ?? this.accentContainer,
+      onAccentContainer: onAccentContainer ?? this.onAccentContainer,
       live: live ?? this.live,
+      liveContainer: liveContainer ?? this.liveContainer,
       warning: warning ?? this.warning,
       destructive: destructive ?? this.destructive,
       lectureTint: lectureTint ?? this.lectureTint,
+      lectureContainer: lectureContainer ?? this.lectureContainer,
       podcastTint: podcastTint ?? this.podcastTint,
+      podcastContainer: podcastContainer ?? this.podcastContainer,
       videoTint: videoTint ?? this.videoTint,
+      videoContainer: videoContainer ?? this.videoContainer,
       funTint: funTint ?? this.funTint,
+      funContainer: funContainer ?? this.funContainer,
     );
   }
 
@@ -117,17 +151,26 @@ class OndaColors extends ThemeExtension<OndaColors> {
       inkSecondary: Color.lerp(inkSecondary, other.inkSecondary, t)!,
       inkMuted: Color.lerp(inkMuted, other.inkMuted, t)!,
       accent: Color.lerp(accent, other.accent, t)!,
+      accentContainer: Color.lerp(accentContainer, other.accentContainer, t)!,
+      onAccentContainer:
+          Color.lerp(onAccentContainer, other.onAccentContainer, t)!,
       live: Color.lerp(live, other.live, t)!,
+      liveContainer: Color.lerp(liveContainer, other.liveContainer, t)!,
       warning: Color.lerp(warning, other.warning, t)!,
       destructive: Color.lerp(destructive, other.destructive, t)!,
       lectureTint: Color.lerp(lectureTint, other.lectureTint, t)!,
+      lectureContainer: Color.lerp(lectureContainer, other.lectureContainer, t)!,
       podcastTint: Color.lerp(podcastTint, other.podcastTint, t)!,
+      podcastContainer: Color.lerp(podcastContainer, other.podcastContainer, t)!,
       videoTint: Color.lerp(videoTint, other.videoTint, t)!,
+      videoContainer: Color.lerp(videoContainer, other.videoContainer, t)!,
       funTint: Color.lerp(funTint, other.funTint, t)!,
+      funContainer: Color.lerp(funContainer, other.funContainer, t)!,
     );
   }
 }
 
 extension OndaColorsContext on BuildContext {
-  OndaColors get onda => Theme.of(this).extension<OndaColors>() ?? OndaColors.dark;
+  OndaColors get onda =>
+      Theme.of(this).extension<OndaColors>() ?? OndaColors.dark;
 }

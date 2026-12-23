@@ -111,13 +111,14 @@ class YoutubeExtractorEngine {
                     )
                 }
 
-            val bestAudioUrl = audioStreams.firstOrNull()?.get("url") as? String ?: ""
+            val bestAudioUrl = audioStreams.firstOrNull()?.get("url") as? String
+                ?: info.hlsUrl.orEmpty()
 
             mapOf(
                 "id" to info.id,
                 "title" to info.name,
                 "channel" to info.uploaderName,
-                "durationSeconds" to info.duration.toInt(),
+                "durationSeconds" to info.duration.coerceAtLeast(0L).toInt(),
                 "bestAudioUrl" to bestAudioUrl,
                 "audioStreams" to audioStreams,
                 "videoStreams" to videoStreams,
@@ -131,7 +132,7 @@ class YoutubeExtractorEngine {
     }
 
     private fun extractVideoId(url: String): String {
-        val regex = Regex("(?:v=|youtu\\.be/|shorts/)([A-Za-z0-9_-]{11})")
+        val regex = Regex("(?:v=|youtu\\.be/|shorts/|live/)([A-Za-z0-9_-]{11})")
         return regex.find(url)?.groupValues?.getOrNull(1) ?: url.hashCode().toString()
     }
 

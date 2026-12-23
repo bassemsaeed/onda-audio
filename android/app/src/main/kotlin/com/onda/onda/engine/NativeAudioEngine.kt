@@ -2,17 +2,19 @@ package com.onda.onda.engine
 
 import android.content.ComponentName
 import android.content.Context
-import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import io.flutter.plugin.common.EventChannel
@@ -20,10 +22,9 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Race-condition-free controller for [OndaPlaybackService].
- * Uses [MediaController] bound to the background [MediaSessionService] so audio
- * continues seamlessly with the screen locked, supports EQ/Voice Boost via
- * [LoudnessEnhancer], and guards every play request with a monotonic [AtomicLong]
- * sequence token.
+ * Guards controller binding against teardown races via [released], guards every
+ * play command with a monotonic [AtomicLong] sequence token, and dispatches EQ
+ * presets directly to the service's real ExoPlayer audio session ID.
  */
 class NativeAudioEngine(
     context: Context,
@@ -33,14 +34,17 @@ class NativeAudioEngine(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val playSequence = AtomicLong(0L)
 
+    @Volatile
+    private var released = false
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
-    private var loudnessEnhancer: LoudnessEnhancer? = null
     private var eventSink: EventChannel.EventSink? = null
 
     private var currentTrackId: String? = null
     private var isLocalSource: Boolean = false
     private var pendingCommand: ((MediaController) -> Unit)? = null
+    private var pendingEqPreset: String? = null
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -61,6 +65,7 @@ class NativeAudioEngine(
 
         override fun onPlayerError(error: PlaybackException) {
             mainHandler.post {
+                if (released) return@post
                 eventSink?.success(
                     mapOf(
                         "type" to "error",
@@ -74,6 +79,7 @@ class NativeAudioEngine(
 
     private val progressTicker = object : Runnable {
         override fun run() {
+            if (released) return
             emitState()
             val c = controller
             if (c != null && (c.isPlaying || c.playbackState == Player.STATE_BUFFERING)) {
@@ -95,9 +101,21 @@ class NativeAudioEngine(
         controllerFuture = future
         future.addListener(
             {
+                if (released) {
+                    MediaController.releaseFuture(future)
+                    return@addListener
+                }
                 runCatching { future.get() }.onSuccess { mediaController ->
+                    if (released) {
+                        mediaController.release()
+                        return@onSuccess
+                    }
                     controller = mediaController
                     mediaController.addListener(playerListener)
+                    pendingEqPreset?.let { preset ->
+                        sendEqCommand(mediaController, preset)
+                        pendingEqPreset = null
+                    }
                     pendingCommand?.invoke(mediaController)
                     pendingCommand = null
                     emitState()
@@ -116,9 +134,10 @@ class NativeAudioEngine(
         isLocal: Boolean = false,
         startPositionMs: Long = 0L,
     ) {
+        if (released) return
         val seq = playSequence.incrementAndGet()
         mainHandler.post {
-            if (seq != playSequence.get()) return@post
+            if (released || seq != playSequence.get()) return@post
             currentTrackId = trackId
             isLocalSource = isLocal
 
@@ -139,7 +158,7 @@ class NativeAudioEngine(
                 .build()
 
             val action: (MediaController) -> Unit = { player ->
-                if (seq == playSequence.get()) {
+                if (!released && seq == playSequence.get()) {
                     player.setMediaItem(mediaItem)
                     player.prepare()
                     if (startPositionMs > 0L) {
@@ -162,6 +181,7 @@ class NativeAudioEngine(
 
     fun pause() {
         mainHandler.post {
+            if (released) return@post
             controller?.pause()
             emitState()
         }
@@ -169,6 +189,7 @@ class NativeAudioEngine(
 
     fun resume() {
         mainHandler.post {
+            if (released) return@post
             controller?.play()
             scheduleTicker()
             emitState()
@@ -177,6 +198,7 @@ class NativeAudioEngine(
 
     fun seekTo(positionMs: Long) {
         mainHandler.post {
+            if (released) return@post
             controller?.seekTo(positionMs.coerceAtLeast(0L))
             emitState()
         }
@@ -184,40 +206,38 @@ class NativeAudioEngine(
 
     fun setSpeed(speed: Float) {
         mainHandler.post {
+            if (released) return@post
             controller?.playbackParameters = PlaybackParameters(speed.coerceIn(0.5f, 2.5f))
             emitState()
         }
     }
 
-    /**
-     * Applies acoustic preset gain via Android's native [LoudnessEnhancer]
-     * audio effect (flat, voice_boost, deep_bass, late_night).
-     */
     fun setEqPreset(preset: String) {
         mainHandler.post {
-            val gainMb = when (preset) {
-                "voice_boost" -> 450
-                "deep_bass" -> 300
-                "late_night" -> 180
-                else -> 0
-            }
-            runCatching {
-                if (gainMb == 0) {
-                    loudnessEnhancer?.enabled = false
-                } else {
-                    if (loudnessEnhancer == null) {
-                        loudnessEnhancer = LoudnessEnhancer(0)
-                    }
-                    loudnessEnhancer?.setTargetGain(gainMb)
-                    loudnessEnhancer?.enabled = true
-                }
+            if (released) return@post
+            val existing = controller
+            if (existing != null) {
+                sendEqCommand(existing, preset)
+            } else {
+                pendingEqPreset = preset
             }
         }
+    }
+
+    private fun sendEqCommand(player: MediaController, preset: String) {
+        val args = Bundle().apply {
+            putString(OndaPlaybackService.ARG_EQ_PRESET, preset)
+        }
+        player.sendCustomCommand(
+            SessionCommand(OndaPlaybackService.CMD_SET_EQ_PRESET, Bundle.EMPTY),
+            args,
+        )
     }
 
     fun stop() {
         playSequence.incrementAndGet()
         mainHandler.post {
+            if (released) return@post
             mainHandler.removeCallbacks(progressTicker)
             controller?.stop()
             currentTrackId = null
@@ -226,12 +246,12 @@ class NativeAudioEngine(
     }
 
     fun release() {
+        released = true
         playSequence.incrementAndGet()
-        mainHandler.removeCallbacks(progressTicker)
+        mainHandler.removeCallbacksAndMessages(null)
         pendingCommand = null
+        pendingEqPreset = null
         eventSink = null
-        runCatching { loudnessEnhancer?.release() }
-        loudnessEnhancer = null
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
@@ -253,8 +273,10 @@ class NativeAudioEngine(
     }
 
     private fun emitState() {
-        val sink = eventSink ?: return
+        if (released) return
         val player = controller ?: return
+        if (eventSink == null) return
+
         val status = when (player.playbackState) {
             Player.STATE_BUFFERING -> "buffering"
             Player.STATE_ENDED -> "completed"
@@ -262,7 +284,7 @@ class NativeAudioEngine(
             else -> "idle"
         }
 
-        val durationMs = player.duration.let { if (it == androidx.media3.common.C.TIME_UNSET) 0L else it }
+        val durationMs = player.duration.let { if (it == C.TIME_UNSET) 0L else it }
         val payload = mapOf(
             "type" to "state",
             "trackId" to currentTrackId,
@@ -273,6 +295,10 @@ class NativeAudioEngine(
             "durationMs" to durationMs.coerceAtLeast(0L),
             "speed" to player.playbackParameters.speed.toDouble(),
         )
-        mainHandler.post { sink.success(payload) }
+        mainHandler.post {
+            if (!released) {
+                eventSink?.success(payload)
+            }
+        }
     }
 }

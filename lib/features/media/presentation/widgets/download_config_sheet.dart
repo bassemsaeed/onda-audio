@@ -1,13 +1,13 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/onda_colors.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/content_type_pill.dart';
+import '../../../../core/widgets/expressive_widgets.dart';
 import '../../../../core/widgets/media_artwork.dart';
-import '../../../../core/widgets/shimmer_skeleton.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
 
@@ -104,9 +104,9 @@ class _DownloadConfigSheetState extends ConsumerState<DownloadConfigSheet> {
     messenger.showSnackBar(
       SnackBar(
         content: Text(
-          'Saving ${option.qualityLabel} to ${_selectedType.label} vault',
+          'Saving ${option.qualityLabel} → ${_selectedType.label}',
         ),
-        margin: const EdgeInsets.fromLTRB(16, 0, 16, 88),
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 94),
         duration: const Duration(seconds: 2),
       ),
     );
@@ -115,6 +115,7 @@ class _DownloadConfigSheetState extends ConsumerState<DownloadConfigSheet> {
   @override
   Widget build(BuildContext context) {
     final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final options = _format == DownloadFormat.audio
         ? (_streams?.audioOptions ?? const <StreamOption>[])
@@ -123,287 +124,199 @@ class _DownloadConfigSheetState extends ConsumerState<DownloadConfigSheet> {
     return Padding(
       padding: EdgeInsets.fromLTRB(
         20,
-        12,
+        0,
         20,
         MediaQuery.viewInsetsOf(context).bottom + 24,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Center(
-            child: Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: c.border,
-                borderRadius: BorderRadius.circular(999),
-              ),
-            ),
-          ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              MediaArtwork(
-                url: widget.item.thumbnailUrl,
-                contentType: _selectedType,
-                seed: widget.item.accentSeed,
-                width: 52,
-                height: 52,
-                borderRadius: 10,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.item.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.titleMedium,
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '${widget.item.channel} · ${OndaFormatters.durationSeconds(widget.item.durationSeconds)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.labelMedium,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-
-          // Format Segmented Toggle (Audio / Video)
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: c.surfaceSubtle,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: c.border),
-            ),
-            child: Row(
-              children: [
-                _FormatSegment(
-                  label: 'Audio Only',
-                  icon: LucideIcons.headphones,
-                  selected: _format == DownloadFormat.audio,
-                  onTap: () => _switchFormat(DownloadFormat.audio),
-                ),
-                _FormatSegment(
-                  label: 'Full Video',
-                  icon: LucideIcons.film,
-                  selected: _format == DownloadFormat.video,
-                  onTap: () => _switchFormat(DownloadFormat.video),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 18),
-
-          // Category Tag Selector (Lecture / Podcast / Video / Fun)
-          Text('CATEGORY', style: text.labelSmall),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: ContentType.values.map((type) {
-              final isSelected = type == _selectedType;
-              final tint = ContentTypePill.tintFor(type, c);
-              return GestureDetector(
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  setState(() => _selectedType = type);
-                },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 13,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? tint.withValues(alpha: 0.16)
-                        : c.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: isSelected ? tint : c.border,
-                      width: isSelected ? 1.2 : 1,
-                    ),
-                  ),
-                  child: Text(
-                    type.label,
-                    style: text.labelLarge?.copyWith(
-                      color: isSelected ? tint : c.inkSecondary,
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
-              );
-            }).toList(growable: false),
-          ),
-          const SizedBox(height: 18),
-
-          // Stream Quality Options
-          Text('QUALITY', style: text.labelSmall),
-          const SizedBox(height: 8),
-          if (_loading)
-            const Column(
-              children: [
-                ShimmerBox(width: double.infinity, height: 48, borderRadius: 12),
-                SizedBox(height: 8),
-                ShimmerBox(width: double.infinity, height: 48, borderRadius: 12),
-              ],
-            )
-          else if (_error != null)
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Row(
               children: [
-                Expanded(
-                  child: Text(_error!, style: text.bodyMedium),
+                MediaArtwork(
+                  url: widget.item.thumbnailUrl,
+                  contentType: _selectedType,
+                  seed: widget.item.accentSeed,
+                  width: 56,
+                  height: 56,
+                  borderRadius: 16,
                 ),
-                TextButton(
-                  onPressed: _resolve,
-                  child: const Text('Retry'),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.item.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: text.titleMedium,
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${widget.item.channel} · ${OndaFormatters.durationSeconds(widget.item.durationSeconds)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: text.labelMedium,
+                      ),
+                    ],
+                  ),
                 ),
               ],
-            )
-          else
-            Column(
-              children: options.map((opt) {
-                final selected = opt == _selectedOption;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      setState(() => _selectedOption = opt);
-                    },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 150),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      decoration: BoxDecoration(
-                        color: selected ? c.accentSoft : c.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: selected ? c.accent : c.border,
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            selected
-                                ? LucideIcons.circleCheck
-                                : LucideIcons.circle,
-                            size: 18,
-                            color: selected ? c.accent : c.inkMuted,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              opt.qualityLabel,
-                              style: text.titleSmall?.copyWith(
-                                color: selected ? c.inkPrimary : c.inkSecondary,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            OndaFormatters.bytes(opt.estimatedBytes),
-                            style: text.labelMedium?.copyWith(
-                              color: selected ? c.accent : c.inkMuted,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+            ),
+            const SizedBox(height: 20),
+
+            // True M3 Expressive SegmentedButton
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<DownloadFormat>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(
+                    value: DownloadFormat.audio,
+                    icon: Icon(LucideIcons.headphones, size: 17),
+                    label: Text('Audio Only'),
                   ),
+                  ButtonSegment(
+                    value: DownloadFormat.video,
+                    icon: Icon(LucideIcons.film, size: 17),
+                    label: Text('Full Video'),
+                  ),
+                ],
+                selected: {_format},
+                onSelectionChanged: (set) => _switchFormat(set.first),
+              ),
+            ),
+            const SizedBox(height: 18),
+
+            Text('CATEGORY', style: text.labelSmall),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: ContentType.values.map((type) {
+                final selected = type == _selectedType;
+                final tint = ContentTypePill.tintFor(type, c);
+                final container = ContentTypePill.containerFor(type, c);
+                return ChoiceChip(
+                  label: Text(type.label),
+                  selected: selected,
+                  selectedColor: container,
+                  labelStyle: text.labelMedium?.copyWith(
+                    color: selected ? tint : c.inkSecondary,
+                  ),
+                  onSelected: (_) {
+                    HapticFeedback.selectionClick();
+                    setState(() => _selectedType = type);
+                  },
                 );
               }).toList(growable: false),
             ),
+            const SizedBox(height: 18),
 
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            height: 52,
-            child: FilledButton.icon(
-              onPressed: _loading || _selectedOption == null
-                  ? null
-                  : _startDownload,
-              style: FilledButton.styleFrom(
-                backgroundColor: c.accent,
-                foregroundColor: c.canvas,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
+            Text('QUALITY', style: text.labelSmall),
+            const SizedBox(height: 8),
+            if (_loading)
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: 20),
+                  child: LoadingIndicator.contained(),
                 ),
+              )
+            else if (_error != null)
+              Row(
+                children: [
+                  Expanded(child: Text(_error!, style: text.bodyMedium)),
+                  TextButton(
+                    onPressed: _resolve,
+                    child: const Text('Retry'),
+                  ),
+                ],
+              )
+            else
+              Column(
+                children: List.generate(options.length, (index) {
+                  final opt = options[index];
+                  final selected = opt == _selectedOption;
+                  return Padding(
+                    padding: EdgeInsets.only(
+                      bottom: index < options.length - 1 ? 3 : 0,
+                    ),
+                    child: Material(
+                      color: selected
+                          ? scheme.primaryContainer
+                          : scheme.surfaceContainer,
+                      borderRadius:
+                          expressiveGroupRadius(index, options.length),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() => _selectedOption = opt);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 14,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                selected
+                                    ? LucideIcons.circleCheck
+                                    : LucideIcons.circle,
+                                size: 19,
+                                color: selected
+                                    ? scheme.onPrimaryContainer
+                                    : c.inkMuted,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  opt.qualityLabel,
+                                  style: text.titleSmall?.copyWith(
+                                    color: selected
+                                        ? scheme.onPrimaryContainer
+                                        : c.inkPrimary,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                OndaFormatters.bytes(opt.estimatedBytes),
+                                style: text.labelMedium?.copyWith(
+                                  color: selected
+                                      ? scheme.onPrimaryContainer
+                                      : c.inkMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
               ),
-              icon: const Icon(LucideIcons.download, size: 18),
-              label: Text(
-                _format == DownloadFormat.audio
-                    ? 'Download Audio'
-                    : 'Download Video',
-                style: text.labelLarge?.copyWith(
-                  color: c.canvas,
-                  fontWeight: FontWeight.w700,
+
+            const SizedBox(height: 18),
+            SizedBox(
+              width: double.infinity,
+              height: 54,
+              child: FilledButton.icon(
+                onPressed: _loading || _selectedOption == null
+                    ? null
+                    : _startDownload,
+                icon: const Icon(LucideIcons.download, size: 19),
+                label: Text(
+                  _format == DownloadFormat.audio
+                      ? 'Download Audio'
+                      : 'Download Video',
                 ),
               ),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _FormatSegment extends StatelessWidget {
-  const _FormatSegment({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.onda;
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(
-            color: selected ? c.surfaceHighlight : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 16,
-                color: selected ? c.inkPrimary : c.inkMuted,
-              ),
-              const SizedBox(width: 7),
-              Text(
-                label,
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      color: selected ? c.inkPrimary : c.inkMuted,
-                      fontSize: 13,
-                    ),
-              ),
-            ],
-          ),
+          ],
         ),
       ),
     );
