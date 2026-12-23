@@ -61,18 +61,21 @@ flutter {
 }
 
 dependencies {
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     implementation("androidx.core:core-ktx:1.15.0")
 
-    // Native Kotlin audio streaming & background MediaSession (AndroidX Media3)
-    implementation("androidx.media3:media3-exoplayer:1.5.1")
-    implementation("androidx.media3:media3-session:1.5.1")
-    implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
+    // Native Kotlin audio streaming & background MediaSession (AndroidX Media3 1.11.2)
+    val media3Version = "1.11.2"
+    implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
+    implementation("androidx.media3:media3-session:$media3Version")
+    implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
 
     // Native Kotlin networking & structured concurrency
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Native JVM/Kotlin YouTube search & audio/video stream extraction
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.24.4")
+    // Battle-tested YouTube search & stream extraction (NewPipeExtractor v0.27.2 — Dec 2026)
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
 }

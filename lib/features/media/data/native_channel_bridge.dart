@@ -4,10 +4,19 @@ import 'package:flutter/services.dart';
 
 import '../domain/media_models.dart';
 
+/// Typed exception surfaced when native Kotlin extraction fails.
+class NativeExtractorException implements Exception {
+  const NativeExtractorException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// Typed platform channel bridge communicating directly with the Kotlin
 /// native engines in `MainActivity.kt`:
-/// - `YoutubeExtractorEngine` (NewPipeExtractor)
-/// - `NativeAudioEngine` (AndroidX Media3 ExoPlayer)
+/// - `YoutubeExtractorEngine` (NewPipeExtractor v0.27.2 + Rhino JS)
+/// - `NativeAudioEngine` (AndroidX Media3 1.11.2 MediaSessionService)
 /// - `NativeDownloadEngine` (OkHttp + Kotlin Coroutines)
 class NativeChannelBridge {
   NativeChannelBridge();
@@ -37,7 +46,29 @@ class NativeChannelBridge {
     }
   }
 
-  Future<List<MediaItem>?> searchYoutube({
+  Future<List<MediaItem>> fetchDiscovery({ContentType? contentType}) async {
+    try {
+      final raw = await _youtubeChannel.invokeListMethod<dynamic>(
+        'discovery',
+        <String, dynamic>{'contentType': contentType?.name},
+      );
+      if (raw == null) return const [];
+      return raw
+          .whereType<Map<Object?, Object?>>()
+          .map(MediaItem.fromNativeMap)
+          .toList(growable: false);
+    } on MissingPluginException {
+      throw const NativeExtractorException(
+        'Live YouTube engine is available on Android.',
+      );
+    } on PlatformException catch (e) {
+      throw NativeExtractorException(
+        e.message ?? 'Could not load YouTube feed.',
+      );
+    }
+  }
+
+  Future<List<MediaItem>> searchYoutube({
     required String query,
     ContentType? contentType,
   }) async {
@@ -49,25 +80,74 @@ class NativeChannelBridge {
           'contentType': contentType?.name,
         },
       );
-      if (raw == null) return null;
+      if (raw == null) return const [];
       return raw
           .whereType<Map<Object?, Object?>>()
           .map(MediaItem.fromNativeMap)
           .toList(growable: false);
     } on MissingPluginException {
-      return null;
-    } on PlatformException {
-      return null;
+      throw const NativeExtractorException(
+        'Live YouTube search is available on Android.',
+      );
+    } on PlatformException catch (e) {
+      throw NativeExtractorException(
+        e.message ?? 'YouTube search failed.',
+      );
     }
   }
 
-  Future<ResolvedMediaStreams?> resolveStreams(String videoId) async {
+  Future<List<ChannelItem>> searchChannels(String query) async {
+    try {
+      final raw = await _youtubeChannel.invokeListMethod<dynamic>(
+        'searchChannels',
+        <String, dynamic>{'query': query},
+      );
+      if (raw == null) return const [];
+      return raw
+          .whereType<Map<Object?, Object?>>()
+          .map(ChannelItem.fromNativeMap)
+          .toList(growable: false);
+    } on MissingPluginException {
+      throw const NativeExtractorException(
+        'Live YouTube channel search is available on Android.',
+      );
+    } on PlatformException catch (e) {
+      throw NativeExtractorException(
+        e.message ?? 'Channel search failed.',
+      );
+    }
+  }
+
+  Future<ChannelPageData> fetchChannelVideos(String channelUrl) async {
+    try {
+      final raw = await _youtubeChannel.invokeMapMethod<Object?, Object?>(
+        'channelVideos',
+        <String, dynamic>{'channelUrl': channelUrl},
+      );
+      if (raw == null) {
+        throw const NativeExtractorException('Channel data unavailable.');
+      }
+      return ChannelPageData.fromNativeMap(raw);
+    } on MissingPluginException {
+      throw const NativeExtractorException(
+        'Channel browsing is available on Android.',
+      );
+    } on PlatformException catch (e) {
+      throw NativeExtractorException(
+        e.message ?? 'Could not load channel videos.',
+      );
+    }
+  }
+
+  Future<ResolvedMediaStreams> resolveStreams(String videoId) async {
     try {
       final raw = await _youtubeChannel.invokeMapMethod<Object?, Object?>(
         'resolveStreams',
         <String, dynamic>{'videoId': videoId},
       );
-      if (raw == null) return null;
+      if (raw == null) {
+        throw const NativeExtractorException('Empty stream response.');
+      }
 
       final audioList = (raw['audioStreams'] as List<dynamic>? ?? const [])
           .whereType<Map<Object?, Object?>>()
@@ -101,7 +181,9 @@ class NativeChannelBridge {
 
       final bestAudio = (raw['bestAudioUrl'] as String?) ?? '';
       if (bestAudio.isEmpty && audioList.isEmpty && videoList.isEmpty) {
-        return null;
+        throw const NativeExtractorException(
+          'No playable audio stream returned for this video.',
+        );
       }
 
       return ResolvedMediaStreams(
@@ -112,9 +194,13 @@ class NativeChannelBridge {
         isNativeResolved: true,
       );
     } on MissingPluginException {
-      return null;
-    } on PlatformException {
-      return null;
+      throw const NativeExtractorException(
+        'Native audio engine is available on Android.',
+      );
+    } on PlatformException catch (e) {
+      throw NativeExtractorException(
+        e.message ?? 'Could not extract audio stream.',
+      );
     }
   }
 

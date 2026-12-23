@@ -23,11 +23,10 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 /**
- * True background foreground MediaSessionService powered by AndroidX Media3.
- * Uses OkHttpDataSource with consistent headers for reliable YouTube audio CDN
- * streaming, attaches [LoudnessEnhancer] to the real ExoPlayer audio session ID
- * (avoiding global session 0 crashes on Android 12+), and releases all native
- * resources cleanly on destruction.
+ * Foreground MediaSessionService powered by AndroidX Media3 1.11.2.
+ * Supports Progressive (M4A/Opus/MP4), HLS, and DASH streams with an OkHttp
+ * interceptor that attaches YouTube Origin/Referer/User-Agent headers to
+ * `googlevideo.com` CDN requests so audio plays reliably in release APKs.
  */
 class OndaPlaybackService : MediaSessionService() {
 
@@ -85,9 +84,21 @@ class OndaPlaybackService : MediaSessionService() {
 
         val client = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
+            .addInterceptor { chain ->
+                val original = chain.request()
+                val host = original.url.host
+                val builder = original.newBuilder()
+                if (host.contains("googlevideo.com") || host.contains("youtube.com")) {
+                    builder
+                        .header("User-Agent", OndaOkHttpDownloader.USER_AGENT)
+                        .header("Origin", "https://www.youtube.com")
+                        .header("Referer", "https://www.youtube.com/")
+                }
+                chain.proceed(builder.build())
+            }
             .build()
         okHttpClient = client
 

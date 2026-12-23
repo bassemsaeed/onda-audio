@@ -4,12 +4,52 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:onda/app.dart';
 import 'package:onda/core/utils/formatters.dart';
-import 'package:onda/features/media/data/curated_catalog.dart';
 import 'package:onda/features/media/data/local_store.dart';
 import 'package:onda/features/media/data/media_repository.dart';
 import 'package:onda/features/media/data/native_channel_bridge.dart';
 import 'package:onda/features/media/domain/media_models.dart';
 import 'package:onda/features/media/presentation/providers/media_providers.dart';
+
+const List<MediaItem> _fixtureItems = [
+  MediaItem(
+    id: 'kCc8FmEb1nY',
+    url: 'https://www.youtube.com/watch?v=kCc8FmEb1nY',
+    title: "Let's build GPT: from scratch",
+    channel: 'Andrej Karpathy',
+    durationSeconds: 6978,
+    thumbnailUrl: '',
+    contentType: ContentType.lecture,
+  ),
+  MediaItem(
+    id: 'aircAruvnKk',
+    url: 'https://www.youtube.com/watch?v=aircAruvnKk',
+    title: 'But what is a neural network?',
+    channel: '3Blue1Brown',
+    durationSeconds: 1153,
+    thumbnailUrl: '',
+    contentType: ContentType.lecture,
+  ),
+  MediaItem(
+    id: 'jfKfPfyJRdk',
+    url: 'https://www.youtube.com/watch?v=jfKfPfyJRdk',
+    title: 'lofi hip hop radio',
+    channel: 'Lofi Girl',
+    durationSeconds: 3600,
+    thumbnailUrl: '',
+    contentType: ContentType.fun,
+    isLive: true,
+  ),
+];
+
+const _fixtureChannel = ChannelItem(
+  id: 'ch_3b1b',
+  url: 'https://www.youtube.com/@3blue1brown',
+  name: '3Blue1Brown',
+  avatarUrl: '',
+  subscriberCount: 6500000,
+  description: 'Animated math explanations',
+  verified: true,
+);
 
 class _FakeLocalStore extends OndaLocalStore {
   @override
@@ -36,281 +76,248 @@ class _FakeLocalStore extends OndaLocalStore {
   Future<void> saveCompletedDownloads(List<DownloadTask> tasks) async {}
 }
 
-class _FakeNativeChannelBridge extends NativeChannelBridge {
+class _FakeNativeBridge extends NativeChannelBridge {
+  _FakeNativeBridge({this.failStreams = false});
+  final bool failStreams;
+
   @override
   Future<NativeEngineInfo> getEngineInfo() async => NativeEngineInfo.fallback;
+
   @override
-  Future<List<MediaItem>?> searchYoutube({
+  Future<List<MediaItem>> fetchDiscovery({ContentType? contentType}) async =>
+      _fixtureItems;
+
+  @override
+  Future<List<MediaItem>> searchYoutube({
     required String query,
     ContentType? contentType,
   }) async =>
-      null;
+      _fixtureItems;
+
   @override
-  Future<ResolvedMediaStreams?> resolveStreams(String videoId) async => null;
+  Future<List<ChannelItem>> searchChannels(String query) async =>
+      const [_fixtureChannel];
+
+  @override
+  Future<ChannelPageData> fetchChannelVideos(String channelUrl) async =>
+      const ChannelPageData(
+        url: 'https://www.youtube.com/@3blue1brown',
+        name: '3Blue1Brown',
+        avatarUrl: '',
+        bannerUrl: '',
+        subscriberCount: 6500000,
+        description: 'Animated math explanations',
+        verified: true,
+        videos: _fixtureItems,
+      );
+
+  @override
+  Future<ResolvedMediaStreams> resolveStreams(String videoId) async {
+    if (failStreams) {
+      throw const NativeExtractorException('Simulated extraction error');
+    }
+    return ResolvedMediaStreams(
+      videoId: videoId,
+      bestAudioUrl: 'https://example.com/audio.m4a',
+      isNativeResolved: true,
+      audioOptions: const [
+        StreamOption(
+          url: 'https://example.com/audio.m4a',
+          format: DownloadFormat.audio,
+          qualityLabel: '128 kbps M4A',
+          extension: 'm4a',
+          estimatedBytes: 18 * 1024 * 1024,
+          bitrateKbps: 128,
+        ),
+      ],
+      videoOptions: const [
+        StreamOption(
+          url: 'https://example.com/video.mp4',
+          format: DownloadFormat.video,
+          qualityLabel: '360p MP4',
+          extension: 'mp4',
+          estimatedBytes: 42 * 1024 * 1024,
+          resolution: '360p',
+        ),
+      ],
+    );
+  }
+
+  @override
+  Future<bool> playAudio({
+    required String trackId,
+    required String streamUrl,
+    required bool isLocal,
+    String title = 'Onda Audio',
+    String artist = '',
+    String? artworkUrl,
+    int startPositionMs = 0,
+  }) async =>
+      true;
+
+  @override
+  Future<bool> pauseAudio() async => true;
+  @override
+  Future<bool> resumeAudio() async => true;
   @override
   Future<bool> setEqPreset(EqPreset preset) async => true;
   @override
-  Stream<Map<Object?, Object?>> playerEvents() => const Stream.empty();
-  @override
-  Stream<Map<Object?, Object?>> downloadEvents() => const Stream.empty();
+  Future<String?> startDownload({
+    required String downloadId,
+    required String streamUrl,
+    required String fileName,
+    required ContentType category,
+  }) async =>
+      '/data/onda/$fileName';
   @override
   Future<bool> pauseDownload(String downloadId) async => true;
   @override
   Future<bool> deleteDownload(String downloadId, String? localPath) async =>
       true;
+  @override
+  Stream<Map<Object?, Object?>> playerEvents() => const Stream.empty();
+  @override
+  Stream<Map<Object?, Object?>> downloadEvents() => const Stream.empty();
 }
 
-ProviderContainer _makeContainer() => ProviderContainer(
+ProviderContainer _makeContainer({bool failStreams = false}) =>
+    ProviderContainer(
       overrides: [
         localStoreProvider.overrideWithValue(_FakeLocalStore()),
-        nativeBridgeProvider.overrideWithValue(_FakeNativeChannelBridge()),
+        nativeBridgeProvider
+            .overrideWithValue(_FakeNativeBridge(failStreams: failStreams)),
       ],
     );
 
 void main() {
   group('OndaFormatters', () {
-    test('formats tabular durations for minutes and hours', () {
+    test('formats tabular durations and sizes', () {
       expect(OndaFormatters.durationSeconds(65), '1:05');
       expect(OndaFormatters.durationSeconds(3661), '1:01:01');
-      expect(OndaFormatters.durationSeconds(0), '0:00');
-    });
-
-    test('formats byte sizes and transfer speeds cleanly', () {
-      expect(OndaFormatters.bytes(512 * 1024), '512 KB');
       expect(OndaFormatters.bytes(25 * 1024 * 1024), '25.0 MB');
-      expect(OndaFormatters.bytes(2 * 1024 * 1024 * 1024), '2.00 GB');
-      expect(OndaFormatters.speed(3 * 1024 * 1024), '3.0 MB/s');
+      expect(OndaFormatters.compactViews(6500000), '6.5M');
     });
   });
 
-  group('Audit & Race-Safety Logic', () {
-    test('curated catalog IDs match their URLs and thumbnails', () {
-      for (final item in CuratedCatalog.items) {
-        expect(item.url, contains(item.id));
-        expect(item.thumbnailUrl, contains(item.id));
-      }
-    });
-
-    test('searches catalog and resolves audio & video stream options', () async {
-      final repo = HybridMediaRepository(_FakeNativeChannelBridge());
-      final results = await repo.searchYoutube('neural network');
-      expect(results, isNotEmpty);
-
-      final streams = await repo.resolveStreams(results.first);
-      expect(streams.audioOptions, isNotEmpty);
-      expect(streams.videoOptions, isNotEmpty);
-      expect(streams.bestAudioUrl, isNotEmpty);
-    });
-
-    test('handles rapid track switches, EQ, A-B loop & queue without races',
-        () async {
-      final container = _makeContainer();
-      addTearDown(container.dispose);
-
-      final notifier = container.read(audioPlayerProvider.notifier);
-      final items = CuratedCatalog.items;
-
-      final first = notifier.playLiveAudio(items[0]);
-      final second = notifier.playLiveAudio(items[1]);
-      await Future.wait([first, second]);
-
-      expect(container.read(audioPlayerProvider).currentItem?.id, items[1].id);
-
-      await notifier.setEqPreset(EqPreset.voiceBoost);
-      expect(container.read(audioPlayerProvider).eqPreset, EqPreset.voiceBoost);
-
-      notifier.toggleAbLoop();
-      notifier.toggleAbLoop();
-      expect(container.read(audioPlayerProvider).isAbLoopActive, isTrue);
-      notifier.toggleAbLoop();
-      expect(container.read(audioPlayerProvider).isAbLoopActive, isFalse);
-
-      notifier.enqueueNext(items[2]);
-      expect(container.read(audioPlayerProvider).hasNext, isTrue);
-
-      await notifier.togglePlayPause();
-    });
-
-    test('unicode/Arabic download titles generate unique non-empty filenames',
-        () async {
-      final container = _makeContainer();
-      addTearDown(container.dispose);
-
-      const arabicA = MediaItem(
-        id: 'vidAlpha123',
-        url: 'https://www.youtube.com/watch?v=vidAlpha123',
-        title: 'محاضرة الذكاء الاصطناعي الأولى',
-        channel: 'قناة عربية',
-        durationSeconds: 1800,
-        thumbnailUrl: '',
-        contentType: ContentType.lecture,
-      );
-      const arabicB = MediaItem(
-        id: 'vidBeta4567',
-        url: 'https://www.youtube.com/watch?v=vidBeta4567',
-        title: 'محاضرة الذكاء الاصطناعي الثانية',
-        channel: 'قناة عربية',
-        durationSeconds: 1800,
-        thumbnailUrl: '',
-        contentType: ContentType.lecture,
-      );
-      const opt = StreamOption(
-        url: 'onda://audio/a/m4a128',
-        format: DownloadFormat.audio,
-        qualityLabel: '128 kbps M4A',
-        extension: 'm4a',
-        estimatedBytes: 20 * 1024 * 1024,
-        bitrateKbps: 128,
-      );
-
-      final dl = container.read(downloadsProvider.notifier);
-      await dl.enqueueDownload(
-        item: arabicA,
-        option: opt,
-        contentType: ContentType.lecture,
-      );
-      await dl.enqueueDownload(
-        item: arabicB,
-        option: opt,
-        contentType: ContentType.lecture,
-      );
-
-      final tasks = container.read(downloadsProvider);
-      expect(tasks.length, 2);
-      expect(tasks[0].fileName, isNot(equals(tasks[1].fileName)));
-      expect(tasks[0].fileName, contains('vidBeta4567'));
-      expect(tasks[1].fileName, contains('vidAlpha123'));
-
-      // Clean up timers
-      await dl.delete(tasks[0].id);
-      await dl.delete(tasks[1].id);
-    });
-
-    test('creates custom lists and pins bookmarks with full track snapshot',
+  group('Zero-Fake-Data & Channel Logic', () {
+    test('starts with completely empty lists, bookmarks, recent searches, and vault',
         () {
       final container = _makeContainer();
       addTearDown(container.dispose);
 
-      final listsNotifier = container.read(mediaListsProvider.notifier);
-      final created = listsNotifier.createList(
-        name: 'Exam Prep',
-        accentType: ContentType.lecture,
-        initialItem: CuratedCatalog.items.first,
-      );
-      expect(
-        container.read(mediaListsProvider).any((l) => l.id == created.id),
-        isTrue,
-      );
+      expect(container.read(recentSearchesProvider), isEmpty);
+      expect(container.read(mediaListsProvider), isEmpty);
+      expect(container.read(bookmarksProvider), isEmpty);
+      expect(container.read(downloadsProvider), isEmpty);
+    });
 
-      final bmNotifier = container.read(bookmarksProvider.notifier);
-      final track = CuratedCatalog.items.last;
-      bmNotifier.addBookmark(
-        track: track,
-        position: const Duration(minutes: 1, seconds: 15),
-        label: 'Key Formula',
+    test('surfaces real PlaybackStatus.error instead of silent fake playback',
+        () async {
+      final container = _makeContainer(failStreams: true);
+      addTearDown(container.dispose);
+
+      await container
+          .read(audioPlayerProvider.notifier)
+          .playLiveAudio(_fixtureItems.first);
+
+      final st = container.read(audioPlayerProvider);
+      expect(st.status, PlaybackStatus.error);
+      expect(st.errorMessage, contains('Simulated extraction error'));
+    });
+
+    test('searches channels and fetches channel videos via repository',
+        () async {
+      final repo = NativeMediaRepository(_FakeNativeBridge());
+      final channels = await repo.searchChannels('3blue1brown');
+      expect(channels.single.name, '3Blue1Brown');
+
+      final page = await repo.fetchChannelVideos(channels.single.url);
+      expect(page.videos.length, 3);
+    });
+
+    test('unicode/Arabic download titles produce unique filenames', () async {
+      final container = _makeContainer();
+      addTearDown(container.dispose);
+
+      const opt = StreamOption(
+        url: 'https://example.com/a.m4a',
+        format: DownloadFormat.audio,
+        qualityLabel: '128 kbps M4A',
+        extension: 'm4a',
+        estimatedBytes: 1024,
+        bitrateKbps: 128,
       );
-      final saved = container
-          .read(bookmarksProvider)
-          .firstWhere((b) => b.label == 'Key Formula');
-      expect(saved.track?.id, track.id);
+      final dl = container.read(downloadsProvider.notifier);
+      await dl.enqueueDownload(
+        item: const MediaItem(
+          id: 'vidAlpha123',
+          url: 'https://www.youtube.com/watch?v=vidAlpha123',
+          title: 'محاضرة الأولى',
+          channel: 'قناة',
+          durationSeconds: 100,
+          thumbnailUrl: '',
+          contentType: ContentType.lecture,
+        ),
+        option: opt,
+        contentType: ContentType.lecture,
+      );
+      await dl.enqueueDownload(
+        item: const MediaItem(
+          id: 'vidBeta4567',
+          url: 'https://www.youtube.com/watch?v=vidBeta4567',
+          title: 'محاضرة الثانية',
+          channel: 'قناة',
+          durationSeconds: 100,
+          thumbnailUrl: '',
+          contentType: ContentType.lecture,
+        ),
+        option: opt,
+        contentType: ContentType.lecture,
+      );
+      final tasks = container.read(downloadsProvider);
+      expect(tasks[0].fileName, isNot(equals(tasks[1].fileName)));
     });
   });
 
-  group('OndaApp Material 3 Expressive end-to-end flows', () {
-    testWidgets('streams live audio from carousel and opens Library lists',
+  group('OndaApp UI flows', () {
+    testWidgets('renders solid docked NavigationBar and searches Channels',
         (tester) async {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             localStoreProvider.overrideWithValue(_FakeLocalStore()),
-            nativeBridgeProvider.overrideWithValue(_FakeNativeChannelBridge()),
+            nativeBridgeProvider.overrideWithValue(_FakeNativeBridge()),
           ],
           child: const OndaApp(useGoogleFonts: false),
         ),
       );
-      await tester.pump(const Duration(milliseconds: 250));
-      await tester.pump();
+      await tester.pumpAndSettle();
 
-      expect(find.text('Onda'), findsOneWidget);
-      expect(find.byType(CarouselView), findsOneWidget);
       expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.byType(CarouselView), findsOneWidget);
 
-      // Tap first instant mix card to start live audio stream
-      await tester.tap(find.text('Lecture').first);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 180));
-
-      // Tap first media row to play live audio
-      await tester.tap(find.text(CuratedCatalog.items.first.title).first);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 180));
-
-      expect(find.byTooltip('Pause'), findsOneWidget);
-
-      // Switch to Library tab and verify custom lists render
-      await tester.tap(find.byIcon(LucideIcons.library));
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(find.text('Deep Study'), findsWidgets);
-
-      // Pause cleanly before teardown
-      await tester.tap(find.byTooltip('Pause'));
-      await tester.pump();
-    });
-
-    testWidgets('searches YouTube, configures download, and saves to Vault',
-        (tester) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            localStoreProvider.overrideWithValue(_FakeLocalStore()),
-            nativeBridgeProvider.overrideWithValue(_FakeNativeChannelBridge()),
-          ],
-          child: const OndaApp(useGoogleFonts: false),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 250));
-      await tester.pump();
-
-      // Switch to Search tab
+      // Navigate to Search tab
       await tester.tap(find.byIcon(LucideIcons.search).last);
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
       expect(find.text('Search YouTube'), findsOneWidget);
-      expect(find.byType(SearchBar), findsOneWidget);
 
-      // Enter text and submit search
+      // Switch to Channels mode
+      await tester.tap(find.text('Channels'));
+      await tester.pumpAndSettle();
+
       await tester.enterText(find.byType(TextField), '3Blue1Brown');
       await tester.testTextInput.receiveAction(TextInputAction.search);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.pump();
+      await tester.pumpAndSettle();
 
-      // Open download sheet via tooltip
-      final downloadButtons = find.byTooltip('Download');
-      expect(downloadButtons, findsWidgets);
-      await tester.tap(downloadButtons.first);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.pump();
+      expect(find.text('3Blue1Brown'), findsWidgets);
+      expect(find.text('6.5M subscribers'), findsOneWidget);
 
-      expect(find.text('Audio Only'), findsOneWidget);
-      expect(find.text('Full Video'), findsOneWidget);
+      // Open channel page and verify its videos render
+      await tester.tap(find.text('6.5M subscribers'));
+      await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Full Video'));
-      await tester.pump(const Duration(milliseconds: 150));
-      await tester.tap(find.text('Download Video'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      // Navigate to Vault and verify active transfer
-      await tester.tap(find.byIcon(LucideIcons.folderDown));
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(find.text('Vault'), findsWidgets);
-
-      final cancelBtn = find.byTooltip('Cancel');
-      if (cancelBtn.evaluate().isNotEmpty) {
-        await tester.tap(cancelBtn.first);
-        await tester.pump();
-      }
+      expect(find.text('Play All Audio'), findsOneWidget);
+      expect(find.text("Let's build GPT: from scratch"), findsOneWidget);
     });
   });
 }

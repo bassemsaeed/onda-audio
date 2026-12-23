@@ -8,7 +8,6 @@ import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/content_type_pill.dart';
 import '../../../../core/widgets/expressive_widgets.dart';
 import '../../../../core/widgets/media_artwork.dart';
-import '../../data/curated_catalog.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
 
@@ -143,7 +142,7 @@ class LibraryScreen extends ConsumerWidget {
                 ),
               ),
 
-            const SliverToBoxAdapter(child: SizedBox(height: 190)),
+            const SliverToBoxAdapter(child: SizedBox(height: 24)),
           ],
         ),
       ),
@@ -246,10 +245,7 @@ class _BookmarkCard extends ConsumerWidget {
         child: InkWell(
           onTap: () async {
             HapticFeedback.lightImpact();
-            final targetTrack = bookmark.track ??
-                CuratedCatalog.items
-                    .where((i) => i.id == bookmark.trackId)
-                    .firstOrNull;
+            final targetTrack = bookmark.track;
             final notifier = ref.read(audioPlayerProvider.notifier);
             if (targetTrack != null) {
               if (ref.read(audioPlayerProvider).currentItem?.id !=

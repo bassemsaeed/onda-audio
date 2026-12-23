@@ -1,12 +1,16 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/onda_colors.dart';
+import '../../../../core/utils/formatters.dart';
+import '../../../../core/widgets/expressive_widgets.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
 import '../widgets/media_row_tile.dart';
+import 'channel_screen.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});
@@ -53,10 +57,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Widget build(BuildContext context) {
     final c = context.onda;
     final text = Theme.of(context).textTheme;
+    final mode = ref.watch(searchModeProvider);
     final query = ref.watch(searchQueryProvider);
     final filter = ref.watch(searchFilterProvider);
     final recent = ref.watch(recentSearchesProvider);
-    final resultsAsync = ref.watch(searchResultsProvider);
+    final videoResults = ref.watch(searchResultsProvider);
+    final channelResults = ref.watch(channelSearchResultsProvider);
 
     return Scaffold(
       body: SafeArea(
@@ -77,14 +83,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       child: Text('Search YouTube', style: text.headlineMedium),
                     ),
                     const SizedBox(height: 14),
-                    // True Material 3 Expressive SearchBar with reactive clear button
                     ValueListenableBuilder<TextEditingValue>(
                       valueListenable: _controller,
                       builder: (context, value, _) {
                         return SearchBar(
                           controller: _controller,
                           focusNode: _focusNode,
-                          hintText: 'Lectures, podcasts, videos...',
+                          hintText: mode == SearchMode.channels
+                              ? 'Search YouTube channels...'
+                              : 'Lectures, podcasts, videos...',
                           leading: Icon(
                             LucideIcons.search,
                             size: 20,
@@ -106,43 +113,30 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         );
                       },
                     ),
-                  ],
-                ),
-              ),
-            ),
-
-            // Expressive FilterChip rail
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: 46,
-                child: ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  children: [
-                    FilterChip(
-                      label: const Text('All'),
-                      selected: filter == null,
-                      showCheckmark: false,
-                      onSelected: (_) {
-                        HapticFeedback.selectionClick();
-                        ref.read(searchFilterProvider.notifier).select(null);
-                      },
-                    ),
-                    ...ContentType.values.map(
-                      (type) => Padding(
-                        padding: const EdgeInsets.only(left: 8),
-                        child: FilterChip(
-                          label: Text(type.label),
-                          selected: filter == type,
-                          showCheckmark: false,
-                          onSelected: (_) {
-                            HapticFeedback.selectionClick();
-                            ref
-                                .read(searchFilterProvider.notifier)
-                                .select(type);
-                          },
-                        ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<SearchMode>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(
+                            value: SearchMode.videos,
+                            icon: Icon(LucideIcons.play, size: 16),
+                            label: Text('Videos'),
+                          ),
+                          ButtonSegment(
+                            value: SearchMode.channels,
+                            icon: Icon(LucideIcons.users, size: 16),
+                            label: Text('Channels'),
+                          ),
+                        ],
+                        selected: {mode},
+                        onSelectionChanged: (set) {
+                          HapticFeedback.selectionClick();
+                          ref
+                              .read(searchModeProvider.notifier)
+                              .select(set.first);
+                        },
                       ),
                     ),
                   ],
@@ -150,7 +144,49 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               ),
             ),
 
-            const SliverToBoxAdapter(child: SizedBox(height: 12)),
+            if (mode == SearchMode.videos)
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 48,
+                  child: ListView(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 4,
+                    ),
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    children: [
+                      FilterChip(
+                        label: const Text('All'),
+                        selected: filter == null,
+                        showCheckmark: false,
+                        onSelected: (_) {
+                          HapticFeedback.selectionClick();
+                          ref.read(searchFilterProvider.notifier).select(null);
+                        },
+                      ),
+                      ...ContentType.values.map(
+                        (type) => Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: FilterChip(
+                            label: Text(type.label),
+                            selected: filter == type,
+                            showCheckmark: false,
+                            onSelected: (_) {
+                              HapticFeedback.selectionClick();
+                              ref
+                                  .read(searchFilterProvider.notifier)
+                                  .select(type);
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+            const SliverToBoxAdapter(child: SizedBox(height: 8)),
 
             if (query.trim().isEmpty) ...[
               if (recent.isNotEmpty) ...[
@@ -199,40 +235,96 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     ),
                   ),
                 ),
-              ],
-            ] else ...[
-              ...switch (resultsAsync) {
+              ] else
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          mode == SearchMode.channels
+                              ? LucideIcons.users
+                              : LucideIcons.search,
+                          size: 34,
+                          color: c.inkMuted,
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          mode == SearchMode.channels
+                              ? 'Find any YouTube channel'
+                              : 'Search YouTube live',
+                          style: text.titleMedium?.copyWith(color: c.inkMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ] else if (mode == SearchMode.channels) ...[
+              ...switch (channelResults) {
                 AsyncLoading() => const [
                     SliverFillRemaining(
                       hasScrollBody: false,
-                      child: Center(
-                        child: LoadingIndicator.contained(),
+                      child: Center(child: LoadingIndicator.contained()),
+                    ),
+                  ],
+                AsyncError(:final error) => [
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: _SearchErrorState(
+                        message: error.toString(),
+                        onRetry: () => ref
+                            .read(channelSearchResultsProvider.notifier)
+                            .retry(),
                       ),
                     ),
                   ],
-                AsyncError() => [
+                AsyncData(:final value) when value.isEmpty => [
                     SliverFillRemaining(
                       hasScrollBody: false,
                       child: Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              LucideIcons.circleAlert,
-                              size: 34,
-                              color: c.destructive,
-                            ),
-                            const SizedBox(height: 12),
-                            Text('Search failed', style: text.titleMedium),
-                            const SizedBox(height: 14),
-                            FilledButton(
-                              onPressed: () => ref
-                                  .read(searchResultsProvider.notifier)
-                                  .retry(),
-                              child: const Text('Retry'),
-                            ),
-                          ],
+                        child: Text(
+                          'No channels for "$query"',
+                          style: text.titleMedium,
                         ),
+                      ),
+                    ),
+                  ],
+                AsyncData(:final value) => [
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                        child: Text(
+                          '${value.length} channels',
+                          style: text.labelMedium,
+                        ),
+                      ),
+                    ),
+                    SliverList.builder(
+                      itemCount: value.length,
+                      itemBuilder: (context, index) => _ChannelRowTile(
+                        channel: value[index],
+                        index: index,
+                        count: value.length,
+                      ),
+                    ),
+                  ],
+              },
+            ] else ...[
+              ...switch (videoResults) {
+                AsyncLoading() => const [
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Center(child: LoadingIndicator.contained()),
+                    ),
+                  ],
+                AsyncError(:final error) => [
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: _SearchErrorState(
+                        message: error.toString(),
+                        onRetry: () =>
+                            ref.read(searchResultsProvider.notifier).retry(),
                       ),
                     ),
                   ],
@@ -285,7 +377,151 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               },
             ],
 
-            const SliverToBoxAdapter(child: SizedBox(height: 190)),
+            const SliverToBoxAdapter(child: SizedBox(height: 24)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChannelRowTile extends StatelessWidget {
+  const _ChannelRowTile({
+    required this.channel,
+    required this.index,
+    required this.count,
+  });
+
+  final ChannelItem channel;
+  final int index;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, index < count - 1 ? 3 : 0),
+      child: Material(
+        color: scheme.surfaceContainerLow,
+        borderRadius: expressiveGroupRadius(index, count),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            HapticFeedback.lightImpact();
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => ChannelScreen(channel: channel),
+              ),
+            );
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 28,
+                  backgroundColor: scheme.surfaceContainerHigh,
+                  backgroundImage: channel.avatarUrl.startsWith('http')
+                      ? CachedNetworkImageProvider(channel.avatarUrl)
+                      : null,
+                  child: channel.avatarUrl.startsWith('http')
+                      ? null
+                      : Text(
+                          channel.name.isNotEmpty
+                              ? channel.name[0].toUpperCase()
+                              : 'C',
+                          style: text.titleMedium,
+                        ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              channel.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.titleMedium,
+                            ),
+                          ),
+                          if (channel.verified) ...[
+                            const SizedBox(width: 5),
+                            Icon(
+                              LucideIcons.badgeCheck,
+                              size: 16,
+                              color: scheme.primary,
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        channel.subscriberCount > 0
+                            ? '${OndaFormatters.compactViews(channel.subscriberCount)} subscribers'
+                            : 'YouTube Channel',
+                        style: text.labelMedium,
+                      ),
+                      if (channel.description.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          channel.description,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.bodySmall,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                Icon(
+                  LucideIcons.chevronRight,
+                  size: 18,
+                  color: c.inkMuted,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchErrorState extends StatelessWidget {
+  const _SearchErrorState({
+    required this.message,
+    required this.onRetry,
+  });
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.onda;
+    final text = Theme.of(context).textTheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.circleAlert, size: 34, color: c.destructive),
+            const SizedBox(height: 12),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: text.bodyMedium,
+            ),
+            const SizedBox(height: 14),
+            FilledButton(onPressed: onRetry, child: const Text('Retry')),
           ],
         ),
       ),

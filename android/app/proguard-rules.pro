@@ -1,15 +1,7 @@
-# Onda Release R8 / ProGuard Optimization Rules
--optimizationpasses 5
--allowaccessmodification
--repackageclasses ''
-
-# Strip verbose debug logging in release builds for zero hot-path overhead
--assumenosideeffects class android.util.Log {
-    public static boolean isLoggable(java.lang.String, int);
-    public static int v(...);
-    public static int d(...);
-    public static int i(...);
-}
+# Onda Release R8 / ProGuard Rules
+# Matches official TeamNewPipe/NewPipe rules so Rhino JS deobfuscation & protobuf
+# work identically in release APKs (preventing HTTP 403 / empty audio streams).
+-dontobfuscate
 
 # Preserve Flutter engine & native platform channel entry points
 -keep class io.flutter.app.** { *; }
@@ -20,11 +12,28 @@
 -keep class com.onda.onda.MainActivity { *; }
 -keep class com.onda.onda.engine.OndaPlaybackService { *; }
 
-# Preserve NewPipeExtractor & Rhino JS engine signatures
+# Official NewPipeExtractor keep rules
 -keep class org.schabi.newpipe.extractor.** { *; }
--dontwarn org.mozilla.javascript.**
--dontwarn org.jsoup.**
+-keep class org.schabi.newpipe.extractor.timeago.patterns.** { *; }
 -dontwarn com.grack.nanojson.**
+-dontwarn org.jsoup.**
+
+# Official Rhino JS engine rules (CRITICAL for YouTube signature/n-param decryption!)
+-keep class org.mozilla.javascript.* { *; }
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.javascript.engine.** { *; }
+-keep class org.mozilla.classfile.ClassFileWriter
+-dontwarn org.mozilla.javascript.JavaToJSONConverters
+-dontwarn org.mozilla.javascript.tools.**
+-keep class javax.script.** { *; }
+-dontwarn javax.script.**
+-keep class jdk.dynalink.** { *; }
+-dontwarn jdk.dynalink.**
+
+# Protobuf lite fields used by NewPipeExtractor InnerTube parsing
+-keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite {
+    <fields>;
+}
 
 # Preserve AndroidX Media3 & OkHttp
 -keep class androidx.media3.** { *; }

@@ -10,8 +10,8 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Custom NewPipeExtractor [Downloader] backed by [OkHttpClient] with strict
- * timeouts and sanitized user-agent headers.
+ * Custom NewPipeExtractor [Downloader] mirroring official TeamNewPipe
+ * `DownloaderImpl.java` headers, timeouts, and redirect semantics.
  */
 class OndaOkHttpDownloader private constructor(
     private val client: OkHttpClient,
@@ -32,13 +32,9 @@ class OndaOkHttpDownloader private constructor(
             .addHeader("User-Agent", USER_AGENT)
 
         for ((headerName, headerValues) in headers) {
-            if (headerValues.size > 1) {
-                requestBuilder.removeHeader(headerName)
-                for (value in headerValues) {
-                    requestBuilder.addHeader(headerName, value)
-                }
-            } else if (headerValues.size == 1) {
-                requestBuilder.header(headerName, headerValues[0])
+            requestBuilder.removeHeader(headerName)
+            for (value in headerValues) {
+                requestBuilder.addHeader(headerName, value)
             }
         }
 
@@ -62,7 +58,7 @@ class OndaOkHttpDownloader private constructor(
 
     companion object {
         const val USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0"
 
         @Volatile
         private var instance: OndaOkHttpDownloader? = null
@@ -72,9 +68,10 @@ class OndaOkHttpDownloader private constructor(
                 instance ?: OndaOkHttpDownloader(
                     OkHttpClient.Builder()
                         .connectTimeout(15, TimeUnit.SECONDS)
-                        .readTimeout(20, TimeUnit.SECONDS)
-                        .writeTimeout(20, TimeUnit.SECONDS)
+                        .readTimeout(30, TimeUnit.SECONDS)
+                        .writeTimeout(30, TimeUnit.SECONDS)
                         .followRedirects(true)
+                        .followSslRedirects(true)
                         .build(),
                 ).also { instance = it }
             }

@@ -111,6 +111,49 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "searchChannels" -> {
+                    val query = call.argument<String>("query") ?: ""
+                    activeSearchJob?.cancel()
+                    activeSearchJob = bridgeScope.launch {
+                        try {
+                            val items = youtubeEngine.searchChannels(query)
+                            reply.success(items)
+                        } catch (_: CancellationException) {
+                            reply.success(null)
+                        } catch (e: Exception) {
+                            reply.error("YOUTUBE_CHANNEL_SEARCH_ERROR", e.message)
+                        }
+                    }
+                }
+
+                "channelVideos" -> {
+                    val channelUrl = call.argument<String>("channelUrl") ?: ""
+                    bridgeScope.launch {
+                        try {
+                            val data = youtubeEngine.fetchChannelVideos(channelUrl)
+                            reply.success(data)
+                        } catch (_: CancellationException) {
+                            reply.success(null)
+                        } catch (e: Exception) {
+                            reply.error("YOUTUBE_CHANNEL_ERROR", e.message)
+                        }
+                    }
+                }
+
+                "discovery" -> {
+                    val contentType = call.argument<String>("contentType")
+                    bridgeScope.launch {
+                        try {
+                            val items = youtubeEngine.fetchLiveDiscovery(contentType)
+                            reply.success(items)
+                        } catch (_: CancellationException) {
+                            reply.success(null)
+                        } catch (e: Exception) {
+                            reply.error("YOUTUBE_DISCOVERY_ERROR", e.message)
+                        }
+                    }
+                }
+
                 "resolveStreams" -> {
                     val videoId = call.argument<String>("videoId") ?: ""
                     bridgeScope.launch {
@@ -128,8 +171,8 @@ class MainActivity : FlutterActivity() {
                 "engineInfo" -> {
                     reply.success(
                         mapOf(
-                            "extractor" to "NewPipeExtractor 0.24.4 (Kotlin)",
-                            "player" to "Media3 MediaSessionService + OkHttp + EQ",
+                            "extractor" to "NewPipeExtractor v0.27.2 + Rhino JS",
+                            "player" to "Media3 1.11.2 (HLS/DASH/OkHttp/EQ)",
                             "downloader" to "OkHttp 4.12 + Coroutines (Range Resume)",
                         ),
                     )

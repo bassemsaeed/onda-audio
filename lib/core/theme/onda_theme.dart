@@ -165,7 +165,8 @@ abstract final class OndaTheme {
         secondaryLabelStyle: textTheme.labelMedium?.copyWith(
           color: colorScheme.onPrimaryContainer,
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        labelPadding: const EdgeInsets.symmetric(horizontal: 4),
       ),
       searchBarTheme: SearchBarThemeData(
         backgroundColor: WidgetStatePropertyAll(colorScheme.surfaceContainer),
@@ -192,30 +193,34 @@ abstract final class OndaTheme {
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: colorScheme.surfaceContainerHigh,
+        backgroundColor: colorScheme.surfaceContainerLow,
+        surfaceTintColor: Colors.transparent,
         indicatorColor: colorScheme.primaryContainer,
         indicatorShape: const StadiumBorder(),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        height: 70,
+        height: 64,
+        elevation: 0,
         iconTheme: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
             return IconThemeData(
               color: colorScheme.onPrimaryContainer,
-              size: 22,
+              size: 21,
             );
           }
-          return IconThemeData(color: c.inkSecondary, size: 22);
+          return IconThemeData(color: c.inkSecondary, size: 21);
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
             return textTheme.labelSmall?.copyWith(
               color: c.inkPrimary,
               letterSpacing: 0.1,
+              fontSize: 11,
             );
           }
           return textTheme.labelSmall?.copyWith(
             color: c.inkMuted,
             letterSpacing: 0.1,
+            fontSize: 11,
           );
         }),
       ),

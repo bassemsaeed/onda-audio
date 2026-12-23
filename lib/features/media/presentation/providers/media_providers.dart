@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../data/curated_catalog.dart';
 import '../../data/local_store.dart';
 import '../../data/media_repository.dart';
 import '../../data/native_channel_bridge.dart';
@@ -21,7 +20,7 @@ final nativeBridgeProvider = Provider<NativeChannelBridge>((ref) {
 });
 
 final mediaRepositoryProvider = Provider<MediaRepository>((ref) {
-  return HybridMediaRepository(ref.watch(nativeBridgeProvider));
+  return NativeMediaRepository(ref.watch(nativeBridgeProvider));
 });
 
 final nativeEngineInfoProvider = FutureProvider<NativeEngineInfo>((ref) {
@@ -44,7 +43,7 @@ final activeTabProvider = NotifierProvider<ActiveTabNotifier, int>(
 );
 
 // ---------------------------------------------------------------------------
-// Listen / Discovery Feed
+// Listen / Live YouTube Discovery Feed
 // ---------------------------------------------------------------------------
 
 class DiscoveryCategoryNotifier extends Notifier<ContentType?> {
@@ -90,8 +89,19 @@ final discoveryFeedProvider =
 );
 
 // ---------------------------------------------------------------------------
-// YouTube Search State (Race-Safe + Persisted Recent Queries)
+// YouTube Search State: Videos & Channels (Zero Hardcoded Suggestions)
 // ---------------------------------------------------------------------------
+
+class SearchModeNotifier extends Notifier<SearchMode> {
+  @override
+  SearchMode build() => SearchMode.videos;
+
+  void select(SearchMode mode) => state = mode;
+}
+
+final searchModeProvider = NotifierProvider<SearchModeNotifier, SearchMode>(
+  SearchModeNotifier.new,
+);
 
 class SearchQueryNotifier extends Notifier<String> {
   @override
@@ -121,13 +131,7 @@ class RecentSearchesNotifier extends Notifier<List<String>> {
   @override
   List<String> build() {
     _hydrate();
-    return const [
-      'MIT deep learning lecture',
-      'Huberman focus podcast',
-      '3Blue1Brown neural networks',
-      'Veritasium math',
-      'lofi hip hop radio',
-    ];
+    return const [];
   }
 
   Future<void> _hydrate() async {
@@ -170,9 +174,10 @@ class SearchResultsNotifier extends AsyncNotifier<List<MediaItem>> {
   @override
   Future<List<MediaItem>> build() async {
     final seq = ++_requestSeq;
+    final mode = ref.watch(searchModeProvider);
     final query = ref.watch(searchQueryProvider).trim();
     final filter = ref.watch(searchFilterProvider);
-    if (query.isEmpty) return const [];
+    if (query.isEmpty || mode != SearchMode.videos) return const [];
     final repo = ref.watch(mediaRepositoryProvider);
     final results = await repo.searchYoutube(query, filter: filter);
     if (seq != _requestSeq || !ref.mounted) return const [];
@@ -199,37 +204,52 @@ final searchResultsProvider =
   SearchResultsNotifier.new,
 );
 
+class ChannelSearchResultsNotifier extends AsyncNotifier<List<ChannelItem>> {
+  int _requestSeq = 0;
+
+  @override
+  Future<List<ChannelItem>> build() async {
+    final seq = ++_requestSeq;
+    final mode = ref.watch(searchModeProvider);
+    final query = ref.watch(searchQueryProvider).trim();
+    if (query.isEmpty || mode != SearchMode.channels) return const [];
+    final repo = ref.watch(mediaRepositoryProvider);
+    final results = await repo.searchChannels(query);
+    if (seq != _requestSeq || !ref.mounted) return const [];
+    return results;
+  }
+
+  Future<void> retry() async {
+    final query = ref.read(searchQueryProvider).trim();
+    if (query.isEmpty) return;
+    final seq = ++_requestSeq;
+    state = const AsyncLoading();
+    final repo = ref.read(mediaRepositoryProvider);
+    final next = await AsyncValue.guard(() => repo.searchChannels(query));
+    if (seq != _requestSeq || !ref.mounted) return;
+    state = next;
+  }
+}
+
+final channelSearchResultsProvider =
+    AsyncNotifierProvider<ChannelSearchResultsNotifier, List<ChannelItem>>(
+  ChannelSearchResultsNotifier.new,
+);
+
+final channelDetailProvider =
+    FutureProvider.family<ChannelPageData, String>((ref, channelUrl) {
+  return ref.watch(mediaRepositoryProvider).fetchChannelVideos(channelUrl);
+});
+
 // ---------------------------------------------------------------------------
-// Personal Library: Persisted Custom Lists / Playlists
+// Personal Library: Persisted Custom Lists (Starts Clean & Empty)
 // ---------------------------------------------------------------------------
 
 class MediaListsNotifier extends Notifier<List<MediaList>> {
   @override
   List<MediaList> build() {
     _hydrate();
-    final all = CuratedCatalog.items;
-    return [
-      MediaList(
-        id: 'list_deep_study',
-        name: 'Deep Study',
-        accentType: ContentType.lecture,
-        pinned: true,
-        items: [all[0], all[1], all[6], all[7]],
-      ),
-      MediaList(
-        id: 'list_commute_pods',
-        name: 'Commute Pods',
-        accentType: ContentType.podcast,
-        pinned: true,
-        items: [all[2], all[11]],
-      ),
-      MediaList(
-        id: 'list_late_night',
-        name: 'Late Night',
-        accentType: ContentType.fun,
-        items: [all[8], all[10], all[5]],
-      ),
-    ];
+    return const [];
   }
 
   Future<void> _hydrate() async {
@@ -306,29 +326,14 @@ final mediaListsProvider = NotifierProvider<MediaListsNotifier, List<MediaList>>
 );
 
 // ---------------------------------------------------------------------------
-// Timestamped Audio Bookmarks (Persisted with Track Snapshot)
+// Timestamped Audio Bookmarks (Starts Clean & Empty)
 // ---------------------------------------------------------------------------
 
 class BookmarksNotifier extends Notifier<List<AudioBookmark>> {
   @override
   List<AudioBookmark> build() {
     _hydrate();
-    return [
-      AudioBookmark(
-        id: 'bm_1',
-        trackId: CuratedCatalog.items[0].id,
-        position: const Duration(minutes: 24, seconds: 10),
-        label: 'Self-Attention Math',
-        track: CuratedCatalog.items[0],
-      ),
-      AudioBookmark(
-        id: 'bm_2',
-        trackId: CuratedCatalog.items[0].id,
-        position: const Duration(minutes: 51, seconds: 42),
-        label: 'Multi-Head Code',
-        track: CuratedCatalog.items[0],
-      ),
-    ];
+    return const [];
   }
 
   Future<void> _hydrate() async {
@@ -370,16 +375,14 @@ final bookmarksProvider =
 );
 
 // ---------------------------------------------------------------------------
-// Race-Safe Live Audio Player (Media3 Background Service + Queue + A-B + EQ)
+// Race-Safe Live Audio Player (Real Media3 Only — Zero Silent Fake Clock)
 // ---------------------------------------------------------------------------
 
 class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
   StreamSubscription<Map<Object?, Object?>>? _nativeSub;
-  Timer? _simTimer;
   Timer? _sleepTimer;
   int _playSeq = 0;
 
-  /// Persisted auto-resume memory per track ID.
   final Map<String, Duration> _resumeMemory = {};
   int _lastPersistedSec = -1;
 
@@ -403,8 +406,6 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
       }
       _nativeSub?.cancel();
       _nativeSub = null;
-      _simTimer?.cancel();
-      _simTimer = null;
       _sleepTimer?.cancel();
       _sleepTimer = null;
     });
@@ -420,8 +421,8 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
     }
   }
 
-  /// Streams a YouTube video live as audio-only without downloading.
-  /// Race-safe: rapid taps cancel any prior in-flight stream resolution.
+  /// Streams a real YouTube audio stream via Kotlin Media3 MediaSessionService.
+  /// Surfaces real errors instead of ever faking silent playback!
   Future<void> playLiveAudio(
     MediaItem item, {
     List<MediaItem>? queue,
@@ -430,14 +431,11 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
   }) async {
     final seq = ++_playSeq;
     _saveCurrentResumePosition(forcePersist: true);
-    _simTimer?.cancel();
 
     final savedPos = startAt ??
         _resumeMemory[item.id] ??
         Duration(seconds: item.resumePositionSeconds);
-    final totalDur = Duration(
-      seconds: item.durationSeconds > 0 ? item.durationSeconds : 1800,
-    );
+    final totalDur = Duration(seconds: item.durationSeconds.clamp(0, 359999));
 
     final effectiveQueue = queue ??
         (state.queue.any((q) => q.id == item.id)
@@ -451,8 +449,10 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
     state = state.copyWith(
       currentItem: item,
       status: PlaybackStatus.buffering,
-      position: _clampDuration(savedPos, totalDur),
-      buffered: _clampDuration(savedPos, totalDur),
+      position: totalDur > Duration.zero
+          ? _clampDuration(savedPos, totalDur)
+          : Duration.zero,
+      buffered: Duration.zero,
       duration: totalDur,
       isOfflineSource: false,
       queue: effectiveQueue,
@@ -468,42 +468,54 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
       final streams = await repo.resolveStreams(item);
       if (seq != _playSeq || !ref.mounted) return;
 
-      if (streams.isNativeResolved && streams.bestAudioUrl.isNotEmpty) {
-        final started = await bridge.playAudio(
-          trackId: item.id,
-          streamUrl: streams.bestAudioUrl,
-          title: item.title,
-          artist: item.channel,
-          artworkUrl: item.thumbnailUrl,
-          isLocal: false,
-          startPositionMs: savedPos.inMilliseconds,
+      if (streams.bestAudioUrl.isEmpty) {
+        state = state.copyWith(
+          status: PlaybackStatus.error,
+          errorMessage: 'No playable audio stream found.',
         );
-        if (seq != _playSeq || !ref.mounted) return;
-        if (started) {
-          state = state.copyWith(
-            isNativeEngine: true,
-            status: PlaybackStatus.buffering,
-          );
-          return;
-        }
+        return;
       }
 
-      state = state.copyWith(
-        isNativeEngine: false,
-        status: PlaybackStatus.playing,
-        buffered: _clampDuration(
-          savedPos + const Duration(seconds: 90),
-          totalDur,
-        ),
+      final started = await bridge.playAudio(
+        trackId: item.id,
+        streamUrl: streams.bestAudioUrl,
+        title: item.title,
+        artist: item.channel,
+        artworkUrl: item.thumbnailUrl,
+        isLocal: false,
+        startPositionMs: savedPos.inMilliseconds,
       );
-      _startSimulatedClock();
+      if (seq != _playSeq || !ref.mounted) return;
+      if (!started) {
+        state = state.copyWith(
+          status: PlaybackStatus.error,
+          errorMessage: 'Native Media3 engine unavailable on this device.',
+        );
+        return;
+      }
+      state = state.copyWith(
+        isNativeEngine: true,
+        status: PlaybackStatus.buffering,
+      );
+    } on NativeExtractorException catch (e) {
+      if (seq != _playSeq || !ref.mounted) return;
+      state = state.copyWith(
+        status: PlaybackStatus.error,
+        errorMessage: e.message,
+      );
     } catch (_) {
       if (seq != _playSeq || !ref.mounted) return;
       state = state.copyWith(
         status: PlaybackStatus.error,
-        errorMessage: 'Unable to open audio stream. Try again.',
+        errorMessage: 'Unable to open audio stream. Tap retry.',
       );
     }
+  }
+
+  Future<void> retryCurrent() async {
+    final item = state.currentItem;
+    if (item == null) return;
+    await playLiveAudio(item, queue: state.queue, queueIndex: state.queueIndex);
   }
 
   Future<void> playList(List<MediaItem> items, {int startIndex = 0}) async {
@@ -525,15 +537,6 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
         ? state.queueIndex
         : nextQueue.indexWhere((i) => i.id == currentId);
     state = state.copyWith(queue: nextQueue, queueIndex: nextIdx);
-  }
-
-  void addToQueueEnd(MediaItem item) {
-    if (!state.hasTrack) {
-      playLiveAudio(item);
-      return;
-    }
-    if (state.queue.any((q) => q.id == item.id)) return;
-    state = state.copyWith(queue: [...state.queue, item]);
   }
 
   void removeFromQueue(int index) {
@@ -584,15 +587,14 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
   Future<void> playOfflineTask(DownloadTask task) async {
     final seq = ++_playSeq;
     _saveCurrentResumePosition(forcePersist: true);
-    _simTimer?.cancel();
 
     final localPath = switch (task.status) {
       DownloadCompleted(:final localPath) => localPath,
       _ => '',
     };
-    final totalDur = Duration(
-      seconds: task.item.durationSeconds > 0 ? task.item.durationSeconds : 1800,
-    );
+    if (localPath.isEmpty) return;
+
+    final totalDur = Duration(seconds: task.item.durationSeconds.clamp(0, 359999));
 
     state = state.copyWith(
       currentItem: task.item,
@@ -607,39 +609,37 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
       clearError: true,
     );
 
-    final bridge = ref.read(nativeBridgeProvider);
-    if (localPath.isNotEmpty) {
-      final started = await bridge.playAudio(
-        trackId: task.item.id,
-        streamUrl: localPath,
-        title: task.item.title,
-        artist: task.item.channel,
-        artworkUrl: task.item.thumbnailUrl,
-        isLocal: true,
-      );
-      if (seq != _playSeq || !ref.mounted) return;
-      if (started) {
-        state = state.copyWith(
-          isNativeEngine: true,
-          status: PlaybackStatus.playing,
+    final started = await ref.read(nativeBridgeProvider).playAudio(
+          trackId: task.item.id,
+          streamUrl: localPath,
+          title: task.item.title,
+          artist: task.item.channel,
+          artworkUrl: task.item.thumbnailUrl,
+          isLocal: true,
         );
-        return;
-      }
+    if (seq != _playSeq || !ref.mounted) return;
+    if (!started) {
+      state = state.copyWith(
+        status: PlaybackStatus.error,
+        errorMessage: 'Could not play offline file.',
+      );
+      return;
     }
-
     state = state.copyWith(
-      isNativeEngine: false,
+      isNativeEngine: true,
       status: PlaybackStatus.playing,
     );
-    _startSimulatedClock();
   }
 
   Future<void> togglePlayPause() async {
     if (!state.hasTrack) return;
+    if (state.status == PlaybackStatus.error) {
+      await retryCurrent();
+      return;
+    }
     final bridge = ref.read(nativeBridgeProvider);
 
     if (state.isPlaying) {
-      _simTimer?.cancel();
       _saveCurrentResumePosition(forcePersist: true);
       if (state.isNativeEngine) {
         await bridge.pauseAudio();
@@ -649,8 +649,6 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
     } else {
       if (state.isNativeEngine) {
         await bridge.resumeAudio();
-      } else {
-        _startSimulatedClock();
       }
       if (!ref.mounted) return;
       state = state.copyWith(status: PlaybackStatus.playing);
@@ -752,7 +750,6 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
     final eventTrackId = event['trackId'] as String?;
     final activeTrackId = state.currentItem?.id;
 
-    // Ignore stale late events from a previously playing track.
     if (eventTrackId != null &&
         activeTrackId != null &&
         eventTrackId != activeTrackId) {
@@ -813,38 +810,6 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
     }
   }
 
-  void _startSimulatedClock() {
-    _simTimer?.cancel();
-    _simTimer = Timer.periodic(const Duration(milliseconds: 500), (timer) {
-      if (!ref.mounted || !state.isPlaying) {
-        timer.cancel();
-        return;
-      }
-      final stepMs = (500 * state.speed).round();
-      var nextPos = state.position + Duration(milliseconds: stepMs);
-
-      if (state.isAbLoopActive && nextPos >= state.abLoopEnd!) {
-        nextPos = state.abLoopStart!;
-      }
-
-      if (nextPos >= state.duration && state.duration > Duration.zero) {
-        timer.cancel();
-        state = state.copyWith(
-          position: state.duration,
-          status: PlaybackStatus.completed,
-        );
-        _handleTrackCompleted();
-      } else {
-        final nextBuf = _clampDuration(
-          state.buffered + const Duration(seconds: 2),
-          state.duration,
-        );
-        state = state.copyWith(position: nextPos, buffered: nextBuf);
-        _saveCurrentResumePosition();
-      }
-    });
-  }
-
   Duration _clampDuration(Duration value, Duration max) {
     if (value < Duration.zero) return Duration.zero;
     if (max > Duration.zero && value > max) return max;
@@ -858,7 +823,7 @@ final audioPlayerProvider =
 );
 
 // ---------------------------------------------------------------------------
-// Downloads Vault (Persisted + Unicode-Safe Filenames + Range Resume)
+// Downloads Vault (100% Real OkHttp Transfers — Zero Fake Simulations)
 // ---------------------------------------------------------------------------
 
 class VaultTypeFilterNotifier extends Notifier<ContentType?> {
@@ -887,7 +852,6 @@ final vaultFormatFilterProvider =
 
 class DownloadsNotifier extends Notifier<List<DownloadTask>> {
   StreamSubscription<Map<Object?, Object?>>? _nativeSub;
-  final Map<String, Timer> _simTimers = {};
 
   @override
   List<DownloadTask> build() {
@@ -902,13 +866,9 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
     ref.onDispose(() {
       _nativeSub?.cancel();
       _nativeSub = null;
-      for (final timer in _simTimers.values) {
-        timer.cancel();
-      }
-      _simTimers.clear();
     });
 
-    return CuratedCatalog.initialVaultDownloads();
+    return const [];
   }
 
   Future<void> _hydrate() async {
@@ -934,15 +894,10 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
     final qualityTag =
         option.resolution.isNotEmpty ? option.resolution : '${option.bitrateKbps}k';
     final id = 'dl_${safeId}_${option.format.name}_$qualityTag';
+    final fileName =
+        'onda_${safeId}_${option.format.name}_$qualityTag.${option.extension}';
 
-    // Always include videoId & quality so Arabic / non-Latin titles NEVER collide!
-    final fileName = 'onda_${safeId}_${option.format.name}_$qualityTag.${option.extension}';
-
-    final totalBytes = option.estimatedBytes > 0
-        ? option.estimatedBytes
-        : (option.format == DownloadFormat.audio
-            ? 24 * 1024 * 1024
-            : 110 * 1024 * 1024);
+    final totalBytes = option.estimatedBytes;
 
     final newTask = DownloadTask(
       id: id,
@@ -964,28 +919,27 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
       ...state.where((t) => t.id != id),
     ];
 
-    final bridge = ref.read(nativeBridgeProvider);
-    if (option.url.startsWith('http')) {
-      final localPath = await bridge.startDownload(
-        downloadId: id,
-        streamUrl: option.url,
-        fileName: fileName,
-        category: contentType,
-      );
-      if (!ref.mounted) return;
-      if (localPath != null) return;
+    final localPath = await ref.read(nativeBridgeProvider).startDownload(
+          downloadId: id,
+          streamUrl: option.url,
+          fileName: fileName,
+          category: contentType,
+        );
+    if (!ref.mounted) return;
+    if (localPath == null) {
+      state = state.map((t) {
+        if (t.id != id) return t;
+        return t.copyWith(
+          status: DownloadFailed(
+            'Native download engine unavailable.',
+            totalBytes: totalBytes,
+          ),
+        );
+      }).toList(growable: false);
     }
-
-    _startSimulatedTransfer(
-      id: id,
-      totalBytes: totalBytes,
-      fileName: fileName,
-      category: contentType,
-    );
   }
 
   Future<void> pause(String downloadId) async {
-    _simTimers.remove(downloadId)?.cancel();
     await ref.read(nativeBridgeProvider).pauseDownload(downloadId);
     if (!ref.mounted) return;
 
@@ -1014,7 +968,7 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
           totalBytes
         ),
       DownloadFailed(:final totalBytes) => (0, totalBytes),
-      _ => (0, 28 * 1024 * 1024),
+      _ => (0, 0),
     };
 
     state = state.map((t) {
@@ -1028,28 +982,27 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
       );
     }).toList(growable: false);
 
-    if (task.streamUrl.startsWith('http')) {
-      final localPath = await ref.read(nativeBridgeProvider).startDownload(
-            downloadId: task.id,
-            streamUrl: task.streamUrl,
-            fileName: task.fileName,
-            category: task.contentType,
-          );
-      if (!ref.mounted) return;
-      if (localPath != null) return;
+    final localPath = await ref.read(nativeBridgeProvider).startDownload(
+          downloadId: task.id,
+          streamUrl: task.streamUrl,
+          fileName: task.fileName,
+          category: task.contentType,
+        );
+    if (!ref.mounted) return;
+    if (localPath == null) {
+      state = state.map((t) {
+        if (t.id != task.id) return t;
+        return t.copyWith(
+          status: DownloadFailed(
+            'Could not restart download.',
+            totalBytes: total,
+          ),
+        );
+      }).toList(growable: false);
     }
-
-    _startSimulatedTransfer(
-      id: task.id,
-      totalBytes: total > 0 ? total : 28 * 1024 * 1024,
-      fileName: task.fileName,
-      category: task.contentType,
-      initialDownloaded: downloaded,
-    );
   }
 
   Future<void> delete(String downloadId) async {
-    _simTimers.remove(downloadId)?.cancel();
     final task = state.where((t) => t.id == downloadId).firstOrNull;
     final localPath = switch (task?.status) {
       DownloadCompleted(:final localPath) => localPath,
@@ -1060,54 +1013,6 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
     if (!ref.mounted) return;
     state = state.where((t) => t.id != downloadId).toList(growable: false);
     _persistCompleted();
-  }
-
-  void _startSimulatedTransfer({
-    required String id,
-    required int totalBytes,
-    required String fileName,
-    required ContentType category,
-    int initialDownloaded = 0,
-  }) {
-    _simTimers[id]?.cancel();
-    var current = initialDownloaded;
-    final chunkPerTick =
-        (totalBytes / 18).round().clamp(512 * 1024, 18 * 1024 * 1024);
-
-    _simTimers[id] = Timer.periodic(const Duration(milliseconds: 280), (timer) {
-      if (!ref.mounted) {
-        timer.cancel();
-        return;
-      }
-      current += chunkPerTick;
-      if (current >= totalBytes) {
-        timer.cancel();
-        _simTimers.remove(id);
-        state = state.map((t) {
-          if (t.id != id) return t;
-          return t.copyWith(
-            status: DownloadCompleted(
-              localPath: '/Onda/${category.name}/$fileName',
-              totalBytes: totalBytes,
-              completedAt: DateTime.now(),
-            ),
-          );
-        }).toList(growable: false);
-        _persistCompleted();
-      } else {
-        final speed = (chunkPerTick * 1000) ~/ 280;
-        state = state.map((t) {
-          if (t.id != id) return t;
-          return t.copyWith(
-            status: DownloadActive(
-              downloadedBytes: current,
-              totalBytes: totalBytes,
-              speedBytesPerSec: speed,
-            ),
-          );
-        }).toList(growable: false);
-      }
-    });
   }
 
   void _onNativeDownloadEvent(Map<Object?, Object?> event) {

@@ -58,6 +58,93 @@ enum EqPreset {
       };
 }
 
+/// Search scope inside the Search tab.
+enum SearchMode {
+  videos,
+  channels;
+
+  String get label => switch (this) {
+        SearchMode.videos => 'Videos',
+        SearchMode.channels => 'Channels',
+      };
+}
+
+/// Represents a YouTube channel returned by native NewPipeExtractor search.
+@immutable
+class ChannelItem {
+  const ChannelItem({
+    required this.id,
+    required this.url,
+    required this.name,
+    required this.avatarUrl,
+    this.subscriberCount = -1,
+    this.description = '',
+    this.verified = false,
+  });
+
+  final String id;
+  final String url;
+  final String name;
+  final String avatarUrl;
+  final int subscriberCount;
+  final String description;
+  final bool verified;
+
+  factory ChannelItem.fromNativeMap(Map<Object?, Object?> map) {
+    final url = (map['url'] as String?) ?? '';
+    return ChannelItem(
+      id: (map['id'] as String?) ?? url,
+      url: url,
+      name: (map['name'] as String?) ?? 'Channel',
+      avatarUrl: (map['avatarUrl'] as String?) ?? '',
+      subscriberCount: (map['subscriberCount'] as num?)?.toInt() ?? -1,
+      description: (map['description'] as String?) ?? '',
+      verified: (map['verified'] as bool?) ?? false,
+    );
+  }
+}
+
+/// Full channel header + videos returned by native `ChannelInfo` + `ChannelTabInfo`.
+@immutable
+class ChannelPageData {
+  const ChannelPageData({
+    required this.url,
+    required this.name,
+    required this.avatarUrl,
+    required this.bannerUrl,
+    required this.subscriberCount,
+    required this.description,
+    required this.verified,
+    required this.videos,
+  });
+
+  final String url;
+  final String name;
+  final String avatarUrl;
+  final String bannerUrl;
+  final int subscriberCount;
+  final String description;
+  final bool verified;
+  final List<MediaItem> videos;
+
+  factory ChannelPageData.fromNativeMap(Map<Object?, Object?> map) {
+    final rawVideos = map['videos'] as List<dynamic>? ?? const [];
+    return ChannelPageData(
+      url: (map['url'] as String?) ?? '',
+      name: (map['name'] as String?) ?? 'Channel',
+      avatarUrl: (map['avatarUrl'] as String?) ?? '',
+      bannerUrl: (map['bannerUrl'] as String?) ?? '',
+      subscriberCount: (map['subscriberCount'] as num?)?.toInt() ?? -1,
+      description: (map['description'] as String?) ?? '',
+      verified: (map['verified'] as bool?) ?? false,
+      videos: rawVideos
+          .whereType<Map<Object?, Object?>>()
+          .map(MediaItem.fromNativeMap)
+          .toList(growable: false),
+    );
+  }
+}
+
 /// Represents a YouTube item returned by native Kotlin search or curated feed.
 @immutable
 class MediaItem {
