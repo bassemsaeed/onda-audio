@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -30,39 +31,15 @@ class TranscriptSheet extends ConsumerStatefulWidget {
 }
 
 class _TranscriptSheetState extends ConsumerState<TranscriptSheet> {
-  final ScrollController _scrollController = ScrollController();
   final TextEditingController _searchController = TextEditingController();
-  bool _autoFollow = true;
   bool _showSearch = false;
   bool _polishing = false;
-  int _lastScrolledCue = -1;
   String _searchQuery = '';
 
   @override
   void dispose() {
-    _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
-  }
-
-  void _maybeAutoScroll(int activeIndex) {
-    if (!_autoFollow || activeIndex < 0 || activeIndex == _lastScrolledCue) {
-      return;
-    }
-    _lastScrolledCue = activeIndex;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) return;
-      final estimatedOffset = (activeIndex * 76.0) - 120.0;
-      final target = estimatedOffset.clamp(
-        0.0,
-        _scrollController.position.maxScrollExtent,
-      );
-      _scrollController.animateTo(
-        target,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-      );
-    });
   }
 
   Future<void> _exportSrt(TranscriptPayload payload, String title) async {
@@ -163,14 +140,25 @@ class _TranscriptSheetState extends ConsumerState<TranscriptSheet> {
     final c = context.onda;
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final playerState = ref.watch(audioPlayerProvider);
-    final item = playerState.currentItem;
-    final settings = ref.watch(settingsProvider);
+
+    // Scoped selects prevent the entire sheet & header from rebuilding 3×/sec on playback ticks.
+    final itemTitle = ref.watch(
+      audioPlayerProvider.select((s) => s.currentItem?.title),
+    );
+    final subtitleTargetLang = ref.watch(
+      settingsProvider.select((s) => s.subtitleTargetLang),
+    );
+    final displayMode = ref.watch(
+      settingsProvider.select((s) => s.subtitleDisplayMode),
+    );
+    final autoFetchSubtitles = ref.watch(
+      settingsProvider.select((s) => s.autoFetchSubtitles),
+    );
     final transcriptAsync = ref.watch(activeTranscriptProvider);
     final hasAiKey = ref.watch(hasAiKeyProvider).value ?? false;
 
     final targetLangObj = kSupportedSubtitleLangs.firstWhere(
-      (l) => l.code == settings.subtitleTargetLang,
+      (l) => l.code == subtitleTargetLang,
       orElse: () => kSupportedSubtitleLangs.first,
     );
 
@@ -249,7 +237,7 @@ class _TranscriptSheetState extends ConsumerState<TranscriptSheet> {
                           ),
                         )
                         .toList(growable: false),
-                    selected: {settings.subtitleDisplayMode},
+                    selected: {displayMode},
                     onSelectionChanged: (set) {
                       HapticFeedback.selectionClick();
                       ref
@@ -276,7 +264,7 @@ class _TranscriptSheetState extends ConsumerState<TranscriptSheet> {
                   IconButton.filledTonal(
                     tooltip: 'Export .srt',
                     onPressed: () =>
-                        _exportSrt(p, item?.title ?? 'onda_transcript'),
+                        _exportSrt(p, itemTitle ?? 'onda_transcript'),
                     icon: const Icon(LucideIcons.download, size: 17),
                   ),
               ],
@@ -289,7 +277,8 @@ class _TranscriptSheetState extends ConsumerState<TranscriptSheet> {
               child: TextField(
                 controller: _searchController,
                 autofocus: true,
-                onChanged: (v) => setState(() => _searchQuery = v.trim().toLowerCase()),
+                onChanged: (v) =>
+                    setState(() => _searchQuery = v.trim().toLowerCase()),
                 decoration: InputDecoration(
                   hintText: 'Search inside captions…',
                   prefixIcon: const Icon(LucideIcons.search, size: 18),
@@ -304,111 +293,245 @@ class _TranscriptSheetState extends ConsumerState<TranscriptSheet> {
               ),
             ),
 
-          // Body
+          // Body (isolated RepaintBoundary so list updates never repaint header)
           Expanded(
-            child: switch (transcriptAsync) {
-              AsyncLoading() => Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const LoadingIndicator.contained(),
-                      const SizedBox(height: 14),
-                      Text(
-                        'Preparing captions…',
-                        style: text.labelLarge?.copyWith(color: c.inkSecondary),
+            child: RepaintBoundary(
+              child: switch (transcriptAsync) {
+                AsyncLoading() => Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const LoadingIndicator.contained(),
+                        const SizedBox(height: 14),
+                        Text(
+                          'Preparing captions…',
+                          style: text.labelLarge?.copyWith(color: c.inkSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                AsyncError(:final error) => Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            LucideIcons.captionsOff,
+                            size: 32,
+                            color: c.inkMuted,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            '$error',
+                            textAlign: TextAlign.center,
+                            style:
+                                text.bodyMedium?.copyWith(color: c.inkSecondary),
+                          ),
+                          const SizedBox(height: 16),
+                          FilledButton.tonalIcon(
+                            onPressed: () => ref
+                                .read(activeTranscriptProvider.notifier)
+                                .refresh(),
+                            icon: const Icon(LucideIcons.refreshCw, size: 16),
+                            label: const Text('Retry'),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
-              AsyncError(:final error) => Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(LucideIcons.captionsOff, size: 32, color: c.inkMuted),
-                        const SizedBox(height: 12),
-                        Text(
-                          '$error',
-                          textAlign: TextAlign.center,
-                          style: text.bodyMedium?.copyWith(color: c.inkSecondary),
-                        ),
-                        const SizedBox(height: 16),
-                        FilledButton.tonalIcon(
-                          onPressed: () =>
-                              ref.read(activeTranscriptProvider.notifier).refresh(),
-                          icon: const Icon(LucideIcons.refreshCw, size: 16),
-                          label: const Text('Retry'),
-                        ),
-                      ],
                     ),
                   ),
-                ),
-              AsyncData(:final value) when value.cues.isEmpty => Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(LucideIcons.captionsOff, size: 34, color: c.inkMuted),
-                        const SizedBox(height: 12),
-                        Text(
-                          value.message ??
-                              (settings.autoFetchSubtitles
-                                  ? 'No captions found for this video.'
-                                  : 'Auto-load captions is turned off in Settings.'),
-                          textAlign: TextAlign.center,
-                          style: text.bodyMedium?.copyWith(color: c.inkSecondary),
-                        ),
-                        const SizedBox(height: 16),
-                        FilledButton.tonalIcon(
-                          onPressed: () => ref
-                              .read(activeTranscriptProvider.notifier)
-                              .refresh(forceRefresh: true),
-                          icon: const Icon(LucideIcons.refreshCw, size: 16),
-                          label: const Text('Load Captions'),
-                        ),
-                      ],
+                AsyncData(:final value) when value.cues.isEmpty => Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            LucideIcons.captionsOff,
+                            size: 34,
+                            color: c.inkMuted,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            value.message ??
+                                (autoFetchSubtitles
+                                    ? 'No captions found for this video.'
+                                    : 'Auto-load captions is turned off in Settings.'),
+                            textAlign: TextAlign.center,
+                            style:
+                                text.bodyMedium?.copyWith(color: c.inkSecondary),
+                          ),
+                          const SizedBox(height: 16),
+                          FilledButton.tonalIcon(
+                            onPressed: () => ref
+                                .read(activeTranscriptProvider.notifier)
+                                .refresh(forceRefresh: true),
+                            icon: const Icon(LucideIcons.refreshCw, size: 16),
+                            label: const Text('Load Captions'),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              AsyncData(:final value) => _buildCueList(
-                  context,
-                  value,
-                  playerState.position.inMilliseconds,
-                  settings.subtitleDisplayMode,
-                ),
-            },
+                AsyncData(:final value) => _SyncedCueList(
+                    payload: value,
+                    mode: displayMode,
+                    searchQuery: _searchQuery,
+                  ),
+              },
+            ),
           ),
         ],
       ),
     );
   }
+}
 
-  Widget _buildCueList(
-    BuildContext context,
-    TranscriptPayload payload,
-    int positionMs,
-    SubtitleDisplayMode mode,
-  ) {
+/// Isolated leaf list widget:
+/// - Only rebuilds when the ACTIVE cue index actually changes (not 3×/sec!)
+/// - Caches filtered search indices & RTL flags (zero repeated allocations/regex)
+/// - Uses instant jumpTo on initial open so the sheet slide animation stays 120fps
+/// - Removes per-row anti-aliased Material clipping on inactive rows
+class _SyncedCueList extends ConsumerStatefulWidget {
+  const _SyncedCueList({
+    required this.payload,
+    required this.mode,
+    required this.searchQuery,
+  });
+
+  final TranscriptPayload payload;
+  final SubtitleDisplayMode mode;
+  final String searchQuery;
+
+  @override
+  ConsumerState<_SyncedCueList> createState() => _SyncedCueListState();
+}
+
+class _SyncedCueListState extends ConsumerState<_SyncedCueList> {
+  final ScrollController _scrollController = ScrollController();
+  bool _autoFollow = true;
+  bool _didInitialJump = false;
+  int _lastScrolledCue = -1;
+
+  List<int>? _cachedFiltered;
+  String _cachedQuery = '';
+  TranscriptPayload? _cachedPayload;
+  List<bool> _origRtl = const [];
+  List<bool> _transRtl = const [];
+  List<String> _formattedTimes = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _precomputeMeta(widget.payload);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SyncedCueList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.payload, widget.payload)) {
+      _precomputeMeta(widget.payload);
+      _cachedFiltered = null;
+      _didInitialJump = false;
+      _lastScrolledCue = -1;
+    } else if (oldWidget.searchQuery != widget.searchQuery) {
+      _cachedFiltered = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _precomputeMeta(TranscriptPayload payload) {
+    final cues = payload.cues;
+    _origRtl = List<bool>.generate(
+      cues.length,
+      (i) => isRtlText(cues[i].text),
+      growable: false,
+    );
+    _transRtl = List<bool>.generate(
+      cues.length,
+      (i) => cues[i].translatedText != null && isRtlText(cues[i].translatedText!),
+      growable: false,
+    );
+    _formattedTimes = List<String>.generate(
+      cues.length,
+      (i) => OndaFormatters.duration(Duration(milliseconds: cues[i].startMs)),
+      growable: false,
+    );
+  }
+
+  List<int>? _getFilteredIndices() {
+    final q = widget.searchQuery;
+    if (q.isEmpty) return null;
+    if (_cachedFiltered != null &&
+        _cachedQuery == q &&
+        identical(_cachedPayload, widget.payload)) {
+      return _cachedFiltered;
+    }
+    final cues = widget.payload.cues;
+    final out = <int>[];
+    for (var i = 0; i < cues.length; i++) {
+      if (cues[i].text.toLowerCase().contains(q) ||
+          (cues[i].translatedText?.toLowerCase().contains(q) ?? false)) {
+        out.add(i);
+      }
+    }
+    _cachedQuery = q;
+    _cachedPayload = widget.payload;
+    _cachedFiltered = out;
+    return out;
+  }
+
+  void _maybeAutoScroll(int activeIndex) {
+    if (!_autoFollow || activeIndex < 0 || activeIndex == _lastScrolledCue) {
+      return;
+    }
+    _lastScrolledCue = activeIndex;
+    final instant = !_didInitialJump;
+    _didInitialJump = true;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final estimatedOffset = (activeIndex * 74.0) - 110.0;
+      final target = estimatedOffset.clamp(
+        0.0,
+        _scrollController.position.maxScrollExtent,
+      );
+      if (instant) {
+        _scrollController.jumpTo(target);
+      } else {
+        _scrollController.animateTo(
+          target,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final c = context.onda;
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final activeIdx = payload.findActiveCueIndex(positionMs);
+    final payload = widget.payload;
+    final mode = widget.mode;
 
-    final filtered = _searchQuery.isEmpty
-        ? List.generate(payload.cues.length, (i) => i, growable: false)
-        : [
-            for (var i = 0; i < payload.cues.length; i++)
-              if (payload.cues[i].text.toLowerCase().contains(_searchQuery) ||
-                  (payload.cues[i].translatedText
-                          ?.toLowerCase()
-                          .contains(_searchQuery) ??
-                      false))
-                i,
-          ];
+    // Only rebuild when the active cue INDEX changes (instead of every 350ms tick!)
+    final activeIdx = ref.watch(
+      audioPlayerProvider.select(
+        (s) => payload.findActiveCueIndex(s.position.inMilliseconds),
+      ),
+    );
 
-    if (_searchQuery.isEmpty) {
+    final filtered = _getFilteredIndices();
+    final itemCount = filtered?.length ?? payload.cues.length;
+
+    if (filtered == null) {
       _maybeAutoScroll(activeIdx);
     }
 
@@ -439,7 +562,7 @@ class _TranscriptSheetState extends ConsumerState<TranscriptSheet> {
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    '${payload.sourceLang.toUpperCase()} → ${payload.targetLang.toUpperCase()} · ${filtered.length} lines',
+                    '${payload.sourceLang.toUpperCase()} → ${payload.targetLang.toUpperCase()} · $itemCount lines',
                     style: text.labelSmall?.copyWith(color: c.inkMuted),
                   ),
                 ],
@@ -480,58 +603,70 @@ class _TranscriptSheetState extends ConsumerState<TranscriptSheet> {
               ),
             Expanded(
               child: NotificationListener<UserScrollNotification>(
-                onNotification: (_) {
-                  if (_autoFollow) {
+                onNotification: (n) {
+                  if (_autoFollow && n.direction != ScrollDirection.idle) {
                     setState(() => _autoFollow = false);
                   }
                   return false;
                 },
                 child: ListView.builder(
                   controller: _scrollController,
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(260),
+                  addAutomaticKeepAlives: false,
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 84),
                   physics: const BouncingScrollPhysics(),
-                  itemCount: filtered.length,
+                  itemCount: itemCount,
                   itemBuilder: (ctx, listIdx) {
-                    final cueIdx = filtered[listIdx];
+                    final cueIdx = filtered != null ? filtered[listIdx] : listIdx;
                     final cue = payload.cues[cueIdx];
                     final isActive = cueIdx == activeIdx;
-                    final showPrimaryTranslated =
+                    final useTranslated =
                         mode != SubtitleDisplayMode.originalOnly &&
                             cue.hasTranslation;
                     final primaryLine =
-                        showPrimaryTranslated ? cue.translatedText! : cue.text;
+                        useTranslated ? cue.translatedText! : cue.text;
+                    final primaryRtl =
+                        useTranslated ? _transRtl[cueIdx] : _origRtl[cueIdx];
                     final showSecondary =
                         mode == SubtitleDisplayMode.bilingual &&
                             cue.hasTranslation;
 
                     return _CueTile(
-                      cue: cue,
+                      timeLabel: _formattedTimes[cueIdx],
                       primaryLine: primaryLine,
+                      primaryRtl: primaryRtl,
                       secondaryLine: showSecondary ? cue.text : null,
+                      secondaryRtl: showSecondary ? _origRtl[cueIdx] : false,
                       isActive: isActive,
                       onTap: () {
                         HapticFeedback.selectionClick();
                         ref
                             .read(audioPlayerProvider.notifier)
                             .seekTo(Duration(milliseconds: cue.startMs));
-                        setState(() => _autoFollow = true);
+                        if (!_autoFollow) {
+                          setState(() => _autoFollow = true);
+                        }
                       },
-                      onBookmark: () {
-                        final track = ref.read(audioPlayerProvider).currentItem;
-                        if (track == null) return;
-                        HapticFeedback.mediumImpact();
-                        ref.read(bookmarksProvider.notifier).addBookmark(
-                              track: track,
-                              position: Duration(milliseconds: cue.startMs),
-                              label: primaryLine,
-                            );
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Moment pinned to Library'),
-                            duration: Duration(seconds: 1),
-                          ),
-                        );
-                      },
+                      onBookmark: isActive
+                          ? () {
+                              final track =
+                                  ref.read(audioPlayerProvider).currentItem;
+                              if (track == null) return;
+                              HapticFeedback.mediumImpact();
+                              ref.read(bookmarksProvider.notifier).addBookmark(
+                                    track: track,
+                                    position:
+                                        Duration(milliseconds: cue.startMs),
+                                    label: primaryLine,
+                                  );
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Moment pinned to Library'),
+                                  duration: Duration(seconds: 1),
+                                ),
+                              );
+                            }
+                          : null,
                     );
                   },
                 ),
@@ -539,7 +674,7 @@ class _TranscriptSheetState extends ConsumerState<TranscriptSheet> {
             ),
           ],
         ),
-        if (!_autoFollow && _searchQuery.isEmpty)
+        if (!_autoFollow && filtered == null)
           Positioned(
             right: 20,
             bottom: 20,
@@ -562,121 +697,128 @@ class _TranscriptSheetState extends ConsumerState<TranscriptSheet> {
 
 class _CueTile extends StatelessWidget {
   const _CueTile({
-    required this.cue,
+    required this.timeLabel,
     required this.primaryLine,
+    required this.primaryRtl,
     required this.secondaryLine,
+    required this.secondaryRtl,
     required this.isActive,
     required this.onTap,
-    required this.onBookmark,
+    this.onBookmark,
   });
 
-  final SubtitleCue cue;
+  final String timeLabel;
   final String primaryLine;
+  final bool primaryRtl;
   final String? secondaryLine;
+  final bool secondaryRtl;
   final bool isActive;
   final VoidCallback onTap;
-  final VoidCallback onBookmark;
+  final VoidCallback? onBookmark;
 
   @override
   Widget build(BuildContext context) {
     final c = context.onda;
     final scheme = Theme.of(context).colorScheme;
-    final primaryRtl = isRtlText(primaryLine);
-    final secondaryRtl = secondaryLine != null && isRtlText(secondaryLine!);
+    final labelSmall = Theme.of(context).textTheme.labelSmall;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Material(
-        color: isActive ? scheme.primaryContainer.withValues(alpha: 0.45) : Colors.transparent,
-        borderRadius: BorderRadius.circular(18),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    final rowContent = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text(
+              timeLabel,
+              style: labelSmall?.copyWith(
+                color: isActive ? scheme.primary : c.inkMuted,
+                fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
+                Directionality(
+                  textDirection:
+                      primaryRtl ? TextDirection.rtl : TextDirection.ltr,
                   child: Text(
-                    OndaFormatters.duration(Duration(milliseconds: cue.startMs)),
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: isActive ? scheme.primary : c.inkMuted,
-                          fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-                        ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Directionality(
-                        textDirection:
-                            primaryRtl ? TextDirection.rtl : TextDirection.ltr,
-                        child: Text(
-                          primaryLine,
-                          textAlign:
-                              primaryRtl ? TextAlign.right : TextAlign.left,
-                          style: TextStyle(
-                            fontSize: isActive ? 17.5 : 15.5,
-                            height: primaryRtl ? 1.62 : 1.42,
-                            letterSpacing: primaryRtl ? 0 : -0.1,
-                            fontWeight:
-                                isActive ? FontWeight.w700 : FontWeight.w500,
-                            fontFamilyFallback: const [
-                              'Noto Sans Arabic',
-                              'Roboto',
-                              'sans-serif',
-                            ],
-                            color: isActive ? c.inkPrimary : c.inkSecondary,
-                          ),
-                        ),
-                      ),
-                      if (secondaryLine != null) ...[
-                        const SizedBox(height: 4),
-                        Directionality(
-                          textDirection: secondaryRtl
-                              ? TextDirection.rtl
-                              : TextDirection.ltr,
-                          child: Text(
-                            secondaryLine!,
-                            textAlign:
-                                secondaryRtl ? TextAlign.right : TextAlign.left,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              height: secondaryRtl ? 1.55 : 1.35,
-                              letterSpacing: secondaryRtl ? 0 : 0,
-                              color: c.inkMuted,
-                              fontFamilyFallback: const [
-                                'Noto Sans Arabic',
-                                'Roboto',
-                                'sans-serif',
-                              ],
-                            ),
-                          ),
-                        ),
+                    primaryLine,
+                    textAlign: primaryRtl ? TextAlign.right : TextAlign.left,
+                    style: TextStyle(
+                      fontSize: isActive ? 17.0 : 15.0,
+                      height: primaryRtl ? 1.6 : 1.4,
+                      letterSpacing: primaryRtl ? 0 : -0.1,
+                      fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+                      fontFamilyFallback: const [
+                        'Noto Sans Arabic',
+                        'Roboto',
+                        'sans-serif',
                       ],
-                    ],
-                  ),
-                ),
-                if (isActive)
-                  IconButton(
-                    tooltip: 'Pin moment',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: onBookmark,
-                    icon: Icon(
-                      LucideIcons.bookmarkPlus,
-                      size: 17,
-                      color: scheme.primary,
+                      color: isActive ? c.inkPrimary : c.inkSecondary,
                     ),
                   ),
+                ),
+                if (secondaryLine != null) ...[
+                  const SizedBox(height: 3),
+                  Directionality(
+                    textDirection:
+                        secondaryRtl ? TextDirection.rtl : TextDirection.ltr,
+                    child: Text(
+                      secondaryLine!,
+                      textAlign:
+                          secondaryRtl ? TextAlign.right : TextAlign.left,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: secondaryRtl ? 1.5 : 1.32,
+                        color: c.inkMuted,
+                        fontFamilyFallback: const [
+                          'Noto Sans Arabic',
+                          'Roboto',
+                          'sans-serif',
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
-        ),
+          if (onBookmark != null)
+            IconButton(
+              tooltip: 'Pin moment',
+              visualDensity: VisualDensity.compact,
+              onPressed: onBookmark,
+              icon: Icon(
+                LucideIcons.bookmarkPlus,
+                size: 17,
+                color: scheme.primary,
+              ),
+            ),
+        ],
       ),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: isActive
+          ? Material(
+              color: scheme.primaryContainer.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(18),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: onTap,
+                child: rowContent,
+              ),
+            )
+          : InkWell(
+              borderRadius: BorderRadius.circular(18),
+              onTap: onTap,
+              child: rowContent,
+            ),
     );
   }
 }
