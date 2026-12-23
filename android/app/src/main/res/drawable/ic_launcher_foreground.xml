@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer crisp studio acoustic ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,24 A30,30 0 1,1 53.99,24 Z"
+        android:strokeWidth="3.2"
+        android:strokeColor="#282C36" />
+    <!-- Asymmetric vermilion acoustic wave arc -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34,54 A20,20 0 1,1 68.14,68.14"
+        android:strokeWidth="4.6"
+        android:strokeColor="#E87A48"
+        android:strokeLineCap="round" />
+    <!-- Inner alabaster resonance bars (minimal acoustic monogram) -->
+    <path
+        android:fillColor="#F2F0EC"
+        android:pathData="M45,48 L45,60 A2.2,2.2 0 0,1 40.6,60 L40.6,48 A2.2,2.2 0 0,1 45,48 Z" />
+    <path
+        android:fillColor="#E87A48"
+        android:pathData="M56.2,41 L56.2,67 A2.2,2.2 0 0,1 51.8,67 L51.8,41 A2.2,2.2 0 0,1 56.2,41 Z" />
+    <path
+        android:fillColor="#F2F0EC"
+        android:pathData="M67.4,46 L67.4,62 A2.2,2.2 0 0,1 63,62 L63,46 A2.2,2.2 0 0,1 67.4,46 Z" />
+</vector>
