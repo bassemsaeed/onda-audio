@@ -27,6 +27,7 @@ class NativeChannelBridge {
   static const _downloadChannel = MethodChannel('com.onda.app/downloader');
   static const _downloadEventsChannel =
       EventChannel('com.onda.app/download_events');
+  static const _storageChannel = MethodChannel('com.onda.app/storage');
 
   Future<NativeEngineInfo> getEngineInfo() async {
     try {
@@ -353,6 +354,97 @@ class NativeChannelBridge {
           .cast<Map<Object?, Object?>>();
     } on MissingPluginException {
       return const Stream.empty();
+    }
+  }
+
+  Future<String?> configureStorage({
+    String? rootPath,
+    required bool useSubfolders,
+  }) async {
+    try {
+      return await _downloadChannel.invokeMethod<String>(
+        'configureStorage',
+        <String, dynamic>{
+          'rootPath': rootPath,
+          'useSubfolders': useSubfolders,
+        },
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> getStorageInfo() async {
+    try {
+      return await _downloadChannel
+          .invokeMapMethod<String, dynamic>('storageInfo');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<Map<String, String>> getPresetPaths() async {
+    try {
+      final raw = await _downloadChannel
+          .invokeMapMethod<String, String>('presetPaths');
+      return raw ?? const {};
+    } on MissingPluginException {
+      return const {};
+    } on PlatformException {
+      return const {};
+    }
+  }
+
+  Future<int> clearTempCache() async {
+    try {
+      return await _downloadChannel.invokeMethod<int>('clearCache') ?? 0;
+    } on MissingPluginException {
+      return 0;
+    } on PlatformException {
+      return 0;
+    }
+  }
+
+  Future<String?> pickDownloadFolder() async {
+    try {
+      return await _storageChannel.invokeMethod<String>('pickFolder');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<String?> exportBackupJson({
+    required String fileName,
+    required String content,
+  }) async {
+    try {
+      return await _storageChannel.invokeMethod<String>(
+        'exportBackup',
+        <String, dynamic>{
+          'fileName': fileName,
+          'content': content,
+        },
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      throw NativeExtractorException(e.message ?? 'Export failed.');
+    }
+  }
+
+  Future<String?> importBackupJson() async {
+    try {
+      return await _storageChannel.invokeMethod<String>('importBackup');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      throw NativeExtractorException(e.message ?? 'Import failed.');
     }
   }
 

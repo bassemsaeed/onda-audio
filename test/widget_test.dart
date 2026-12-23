@@ -9,6 +9,8 @@ import 'package:onda/features/media/data/media_repository.dart';
 import 'package:onda/features/media/data/native_channel_bridge.dart';
 import 'package:onda/features/media/domain/media_models.dart';
 import 'package:onda/features/media/presentation/providers/media_providers.dart';
+import 'package:onda/features/settings/domain/app_settings.dart';
+import 'package:onda/features/settings/presentation/providers/settings_provider.dart';
 
 const List<MediaItem> _fixtureItems = [
   MediaItem(
@@ -52,6 +54,9 @@ const _fixtureChannel = ChannelItem(
 );
 
 class _FakeLocalStore extends OndaLocalStore {
+  AppSettings? savedSettings;
+  bool cleared = false;
+
   @override
   Future<void> ensureLoaded() async {}
   @override
@@ -74,6 +79,17 @@ class _FakeLocalStore extends OndaLocalStore {
   Future<List<DownloadTask>?> loadCompletedDownloads() async => null;
   @override
   Future<void> saveCompletedDownloads(List<DownloadTask> tasks) async {}
+  @override
+  Future<AppSettings?> loadSettings() async => savedSettings;
+  @override
+  Future<void> saveSettings(AppSettings settings) async {
+    savedSettings = settings;
+  }
+  @override
+  Future<void> clearAll() async {
+    cleared = true;
+    savedSettings = null;
+  }
 }
 
 class _FakeNativeBridge extends NativeChannelBridge {
@@ -178,6 +194,37 @@ class _FakeNativeBridge extends NativeChannelBridge {
   Stream<Map<Object?, Object?>> playerEvents() => const Stream.empty();
   @override
   Stream<Map<Object?, Object?>> downloadEvents() => const Stream.empty();
+  @override
+  Future<String?> configureStorage({
+    String? rootPath,
+    required bool useSubfolders,
+  }) async =>
+      rootPath ?? '/storage/emulated/0/Download/Onda';
+  @override
+  Future<Map<String, dynamic>?> getStorageInfo() async => {
+        'downloadPath': '/storage/emulated/0/Download/Onda',
+        'cacheBytes': 2 * 1024 * 1024,
+        'downloadsBytes': 12 * 1024 * 1024,
+        'freeBytes': 32 * 1024 * 1024 * 1024,
+      };
+  @override
+  Future<Map<String, String>> getPresetPaths() async => const {
+        'downloads': '/storage/emulated/0/Download/Onda',
+        'music': '/storage/emulated/0/Music/Onda',
+        'app': '/storage/emulated/0/Android/data/com.onda.onda/files/Onda',
+      };
+  @override
+  Future<int> clearTempCache() async => 2 * 1024 * 1024;
+  @override
+  Future<String?> pickDownloadFolder() async => '/storage/emulated/0/Music/Onda';
+  @override
+  Future<String?> exportBackupJson({
+    required String fileName,
+    required String content,
+  }) async =>
+      fileName;
+  @override
+  Future<String?> importBackupJson() async => null;
 }
 
 ProviderContainer _makeContainer({bool failStreams = false}) =>
@@ -318,6 +365,118 @@ void main() {
 
       expect(find.text('Play All Audio'), findsOneWidget);
       expect(find.text("Let's build GPT: from scratch"), findsOneWidget);
+    });
+
+    testWidgets('opens SettingsScreen and updates theme, AMOLED, and accent',
+        (tester) async {
+      final container = _makeContainer();
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const OndaApp(useGoogleFonts: false),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('Appearance'), findsOneWidget);
+
+      await tester.tap(find.text('Light'));
+      await tester.pumpAndSettle();
+      expect(container.read(settingsProvider).themeMode, ThemeMode.light);
+
+      await tester.tap(find.text('Dark'));
+      await tester.pumpAndSettle();
+      expect(container.read(settingsProvider).themeMode, ThemeMode.dark);
+
+      await tester.tap(find.text('AMOLED Pure Black'));
+      await tester.pumpAndSettle();
+      expect(container.read(settingsProvider).amoledBlack, isTrue);
+
+      await tester.tap(find.byTooltip('Emerald'));
+      await tester.pumpAndSettle();
+      expect(container.read(settingsProvider).accent, OndaAccent.emerald);
+    });
+  });
+
+  group('Settings & Disk Backup', () {
+    test('AppSettings JSON round-trip preserves all fields', () {
+      const original = AppSettings(
+        themeMode: ThemeMode.light,
+        accent: OndaAccent.iris,
+        amoledBlack: true,
+        customDownloadPath: '/storage/emulated/0/Music/Onda',
+        autoSubfolders: false,
+        defaultDownloadFormat: DownloadFormat.video,
+        defaultAudioQuality: AudioQualityPref.balanced,
+        defaultVideoQuality: VideoQualityPref.p1080,
+        defaultSpeed: 1.5,
+        defaultEqPreset: EqPreset.voiceBoost,
+        autoResume: false,
+        autoPlayNext: false,
+      );
+      final restored = AppSettings.fromJson(original.toJson());
+      expect(restored.themeMode, ThemeMode.light);
+      expect(restored.accent, OndaAccent.iris);
+      expect(restored.amoledBlack, isTrue);
+      expect(restored.customDownloadPath, '/storage/emulated/0/Music/Onda');
+      expect(restored.autoSubfolders, isFalse);
+      expect(restored.defaultDownloadFormat, DownloadFormat.video);
+      expect(restored.defaultAudioQuality, AudioQualityPref.balanced);
+      expect(restored.defaultVideoQuality, VideoQualityPref.p1080);
+      expect(restored.defaultSpeed, 1.5);
+      expect(restored.defaultEqPreset, EqPreset.voiceBoost);
+      expect(restored.autoResume, isFalse);
+      expect(restored.autoPlayNext, isFalse);
+    });
+
+    test('buildBackupJson and restoreFromBackupJson round-trip full state',
+        () async {
+      final source = _makeContainer();
+      addTearDown(source.dispose);
+
+      source
+          .read(mediaListsProvider.notifier)
+          .createList(name: 'Deep Focus', accentType: ContentType.lecture);
+      final createdList = source.read(mediaListsProvider).single;
+      source
+          .read(mediaListsProvider.notifier)
+          .toggleItemInList(createdList.id, _fixtureItems.first);
+      source.read(bookmarksProvider.notifier).addBookmark(
+            track: _fixtureItems.first,
+            position: const Duration(milliseconds: 42000),
+            label: 'Key insight',
+          );
+      source.read(recentSearchesProvider.notifier).add('karpathy gpt');
+      await source.read(settingsProvider.notifier).setAccent(OndaAccent.emerald);
+      await source
+          .read(settingsProvider.notifier)
+          .setDefaultAudioQuality(AudioQualityPref.voiceSaver);
+
+      final backupJson =
+          source.read(settingsProvider.notifier).buildBackupJson();
+
+      final target = _makeContainer();
+      addTearDown(target.dispose);
+      final importedCount = await target
+          .read(settingsProvider.notifier)
+          .restoreFromBackupJson(backupJson);
+
+      expect(importedCount, 1);
+      expect(target.read(mediaListsProvider).single.name, 'Deep Focus');
+      expect(target.read(mediaListsProvider).single.items.length, 1);
+      expect(target.read(bookmarksProvider).single.label, 'Key insight');
+      expect(target.read(recentSearchesProvider), contains('karpathy gpt'));
+      expect(target.read(settingsProvider).accent, OndaAccent.emerald);
+      expect(
+        target.read(settingsProvider).defaultAudioQuality,
+        AudioQualityPref.voiceSaver,
+      );
     });
   });
 }

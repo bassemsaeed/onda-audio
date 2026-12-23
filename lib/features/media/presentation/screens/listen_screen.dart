@@ -8,6 +8,7 @@ import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/content_type_pill.dart';
 import '../../../../core/widgets/expressive_widgets.dart';
 import '../../../../core/widgets/media_artwork.dart';
+import '../../../settings/presentation/screens/settings_screen.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
 import '../widgets/download_config_sheet.dart';
@@ -83,6 +84,23 @@ class ListenScreen extends ConsumerWidget {
                     foregroundColor: scheme.primary,
                   ),
                   icon: const Icon(LucideIcons.cpu, size: 19),
+                ),
+                const SizedBox(width: 6),
+                IconButton.filledTonal(
+                  tooltip: 'Settings',
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const SettingsScreen(),
+                      ),
+                    );
+                  },
+                  style: IconButton.styleFrom(
+                    backgroundColor: scheme.surfaceContainer,
+                    foregroundColor: c.inkPrimary,
+                  ),
+                  icon: const Icon(LucideIcons.settings, size: 19),
                 ),
                 const SizedBox(width: 14),
               ],

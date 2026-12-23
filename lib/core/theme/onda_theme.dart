@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../features/settings/domain/app_settings.dart';
 import 'onda_colors.dart';
 
 abstract final class OndaTheme {
@@ -9,37 +10,72 @@ abstract final class OndaTheme {
     FontFeature.tabularFigures(),
   ];
 
-  static ThemeData dark({bool useGoogleFonts = true}) {
-    const c = OndaColors.dark;
+  static ThemeData dark({
+    OndaAccent accent = OndaAccent.coral,
+    bool amoledBlack = false,
+    bool useGoogleFonts = true,
+  }) =>
+      _build(
+        brightness: Brightness.dark,
+        accent: accent,
+        amoledBlack: amoledBlack,
+        useGoogleFonts: useGoogleFonts,
+      );
 
-    final colorScheme = const ColorScheme.dark().copyWith(
+  static ThemeData light({
+    OndaAccent accent = OndaAccent.coral,
+    bool useGoogleFonts = true,
+  }) =>
+      _build(
+        brightness: Brightness.light,
+        accent: accent,
+        amoledBlack: false,
+        useGoogleFonts: useGoogleFonts,
+      );
+
+  static ThemeData _build({
+    required Brightness brightness,
+    required OndaAccent accent,
+    required bool amoledBlack,
+    required bool useGoogleFonts,
+  }) {
+    final isDark = brightness == Brightness.dark;
+    final c = OndaColors.forConfig(
+      brightness: brightness,
+      accentSeed: accent,
+      amoledBlack: amoledBlack,
+    );
+
+    final seeded = ColorScheme.fromSeed(
+      seedColor: accent.swatch,
+      brightness: brightness,
+    );
+
+    final colorScheme = seeded.copyWith(
       primary: c.accent,
-      onPrimary: const Color(0xFF471805),
       primaryContainer: c.accentContainer,
       onPrimaryContainer: c.onAccentContainer,
       secondary: c.live,
-      onSecondary: const Color(0xFF043020),
       secondaryContainer: c.liveContainer,
-      onSecondaryContainer: const Color(0xFFB7F6DA),
-      tertiary: c.funTint,
-      onTertiary: const Color(0xFF2D0A47),
-      tertiaryContainer: c.funContainer,
-      onTertiaryContainer: const Color(0xFFF3DBFF),
       error: c.destructive,
-      onError: const Color(0xFF4A0A0A),
       surface: c.canvas,
       onSurface: c.inkPrimary,
       onSurfaceVariant: c.inkSecondary,
-      surfaceContainerLowest: const Color(0xFF0B090E),
+      surfaceContainerLowest: isDark
+          ? (amoledBlack ? const Color(0xFF000000) : const Color(0xFF0B090E))
+          : const Color(0xFFFFFFFF),
       surfaceContainerLow: c.surface,
       surfaceContainer: c.surfaceSubtle,
       surfaceContainerHigh: c.surfaceHighlight,
-      surfaceContainerHighest: const Color(0xFF363040),
+      surfaceContainerHighest: isDark
+          ? (amoledBlack ? const Color(0xFF2B2733) : const Color(0xFF363040))
+          : const Color(0xFFD9D0DC),
       outline: c.border,
       outlineVariant: c.border.withValues(alpha: 0.45),
     );
 
-    final baseTextTheme = ThemeData.dark().textTheme;
+    final baseTextTheme =
+        isDark ? ThemeData.dark().textTheme : ThemeData.light().textTheme;
     final bodyTheme = useGoogleFonts
         ? GoogleFonts.plusJakartaSansTextTheme(baseTextTheme)
         : baseTextTheme;
@@ -111,18 +147,15 @@ abstract final class OndaTheme {
 
     return ThemeData(
       useMaterial3: true,
-      brightness: Brightness.dark,
+      brightness: brightness,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: c.canvas,
       canvasColor: c.canvas,
       textTheme: textTheme,
-      extensions: const [OndaColors.dark],
-      // Material 3 Expressive Button Variants across the entire app
+      extensions: [c],
       filledButtonTheme: FilledButtonThemeData(
         variant: StyleVariant.material3Expressive,
-        style: FilledButton.styleFrom(
-          textStyle: textTheme.labelLarge,
-        ),
+        style: FilledButton.styleFrom(textStyle: textTheme.labelLarge),
       ),
       iconButtonTheme: IconButtonThemeData(
         variant: StyleVariant.material3Expressive,
@@ -229,7 +262,9 @@ abstract final class OndaTheme {
         foregroundColor: c.inkPrimary,
         elevation: 0,
         scrolledUnderElevation: 0,
-        systemOverlayStyle: SystemUiOverlayStyle.light.copyWith(
+        systemOverlayStyle:
+            (isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+                .copyWith(
           statusBarColor: Colors.transparent,
           systemNavigationBarColor: c.canvas,
         ),

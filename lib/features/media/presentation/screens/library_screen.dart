@@ -8,6 +8,7 @@ import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/content_type_pill.dart';
 import '../../../../core/widgets/expressive_widgets.dart';
 import '../../../../core/widgets/media_artwork.dart';
+import '../../../settings/presentation/screens/settings_screen.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
 
@@ -44,6 +45,23 @@ class LibraryScreen extends ConsumerWidget {
                       onPressed: () => _showCreateListSheet(context),
                       icon: const Icon(LucideIcons.plus, size: 17),
                       label: const Text('New List'),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filledTonal(
+                      tooltip: 'Settings',
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const SettingsScreen(),
+                          ),
+                        );
+                      },
+                      style: IconButton.styleFrom(
+                        backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
+                        foregroundColor: c.inkPrimary,
+                      ),
+                      icon: const Icon(LucideIcons.settings, size: 19),
                     ),
                   ],
                 ),

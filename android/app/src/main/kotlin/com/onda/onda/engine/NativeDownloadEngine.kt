@@ -41,7 +41,66 @@ class NativeDownloadEngine(
 
     @Volatile
     private var released = false
+    @Volatile
+    private var customRootPath: String? = null
+    @Volatile
+    private var autoSubfolders: Boolean = true
     private var eventSink: EventChannel.EventSink? = null
+
+    fun configureStorage(rootPath: String?, useSubfolders: Boolean) {
+        customRootPath = rootPath?.takeIf { it.isNotBlank() }
+        autoSubfolders = useSubfolders
+    }
+
+    fun getEffectiveDownloadDir(): File {
+        val chosen = customRootPath?.let { File(it) }
+        val base = if (chosen != null && (chosen.exists() || chosen.mkdirs()) && chosen.canWrite()) {
+            chosen
+        } else {
+            val musicDir = android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_DOWNLOADS,
+            )
+            val ondaPublic = File(musicDir, "Onda")
+            if ((ondaPublic.exists() || ondaPublic.mkdirs()) && ondaPublic.canWrite()) {
+                ondaPublic
+            } else {
+                File(context.getExternalFilesDir(null) ?: context.filesDir, "Onda")
+            }
+        }
+        if (!base.exists()) base.mkdirs()
+        return base
+    }
+
+    fun getStorageInfo(): Map<String, Any> {
+        val root = getEffectiveDownloadDir()
+        val cacheBytes = dirSizeBytes(context.cacheDir) +
+            (context.externalCacheDir?.let { dirSizeBytes(it) } ?: 0L)
+        val downloadsBytes = dirSizeBytes(root)
+        val freeBytes = runCatching { root.usableSpace }.getOrDefault(0L)
+        return mapOf(
+            "downloadPath" to root.absolutePath,
+            "cacheBytes" to cacheBytes,
+            "downloadsBytes" to downloadsBytes,
+            "freeBytes" to freeBytes,
+        )
+    }
+
+    fun clearTempCache(): Long {
+        val before = dirSizeBytes(context.cacheDir) +
+            (context.externalCacheDir?.let { dirSizeBytes(it) } ?: 0L)
+        runCatching { context.cacheDir.deleteRecursively() }
+        runCatching { context.externalCacheDir?.deleteRecursively() }
+        val after = dirSizeBytes(context.cacheDir) +
+            (context.externalCacheDir?.let { dirSizeBytes(it) } ?: 0L)
+        return (before - after).coerceAtLeast(0L)
+    }
+
+    private fun dirSizeBytes(dir: File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        return runCatching {
+            dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }.getOrDefault(0L)
+    }
 
     fun startDownload(
         downloadId: String,
@@ -65,7 +124,6 @@ class NativeDownloadEngine(
                 }
 
                 client.newCall(requestBuilder.build()).execute().use { response ->
-                    // File already completely downloaded on disk
                     if (response.code == 416 && existingBytes > 0L) {
                         emitProgress(
                             downloadId = downloadId,
@@ -211,7 +269,8 @@ class NativeDownloadEngine(
             .trimStart('.')
             .ifEmpty { "onda_media.m4a" }
             .take(120)
-        val baseDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "Onda/$safeCategory")
+        val root = getEffectiveDownloadDir()
+        val baseDir = if (autoSubfolders) File(root, safeCategory) else root
         if (!baseDir.exists()) {
             baseDir.mkdirs()
         }

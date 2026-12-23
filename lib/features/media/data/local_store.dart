@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../settings/domain/app_settings.dart';
 import '../domain/media_models.dart';
 
 /// Lightweight, atomic JSON store for persisting user Lists, Bookmarks,
@@ -132,5 +133,31 @@ class OndaLocalStore {
         .whereType<Map<String, dynamic>>()
         .toList(growable: false);
     return _persist('completedDownloads', serialized);
+  }
+
+  Future<AppSettings?> loadSettings() async {
+    await ensureLoaded();
+    final raw = _cache['settings'];
+    if (raw is! Map<String, dynamic>) return null;
+    return AppSettings.fromJson(raw);
+  }
+
+  Future<void> saveSettings(AppSettings settings) =>
+      _persist('settings', settings.toJson());
+
+  Future<void> clearAll() async {
+    _cache = {};
+    final next = (_writeChain ?? Future<void>.value()).then((_) async {
+      try {
+        final file = await _resolveFile();
+        if (file != null && await file.exists()) {
+          await file.delete();
+        }
+      } catch (e) {
+        debugPrint('OndaLocalStore clearAll skipped: $e');
+      }
+    });
+    _writeChain = next;
+    await next;
   }
 }

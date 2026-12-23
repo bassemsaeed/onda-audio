@@ -1,9 +1,13 @@
 package com.onda.onda
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.onda.onda.engine.NativeAudioEngine
@@ -20,12 +24,18 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
 
     private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var activeSearchJob: Job? = null
+
+    private var pendingExportContent: String? = null
+    private var pendingExportResult: SafeResult? = null
+    private var pendingImportResult: SafeResult? = null
+    private var pendingFolderResult: SafeResult? = null
 
     private lateinit var youtubeEngine: YoutubeExtractorEngine
     private lateinit var audioEngine: NativeAudioEngine
@@ -82,6 +92,86 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    @Deprecated("Handled via Activity result for SAF pickers")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+
+        when (requestCode) {
+            REQ_EXPORT_BACKUP -> {
+                val reply = pendingExportResult
+                val payload = pendingExportContent
+                pendingExportResult = null
+                pendingExportContent = null
+                if (reply == null) return
+
+                if (resultCode == Activity.RESULT_OK && data?.data != null && payload != null) {
+                    val uri = data.data!!
+                    runCatching {
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(payload.toByteArray(Charsets.UTF_8))
+                            out.flush()
+                        }
+                        reply.success(uri.toString())
+                    }.onFailure { e ->
+                        reply.error("EXPORT_ERROR", e.message)
+                    }
+                } else {
+                    reply.success(null)
+                }
+            }
+
+            REQ_IMPORT_BACKUP -> {
+                val reply = pendingImportResult
+                pendingImportResult = null
+                if (reply == null) return
+
+                if (resultCode == Activity.RESULT_OK && data?.data != null) {
+                    val uri = data.data!!
+                    runCatching {
+                        val content = contentResolver.openInputStream(uri)?.use { input ->
+                            input.bufferedReader(Charsets.UTF_8).readText()
+                        }
+                        reply.success(content)
+                    }.onFailure { e ->
+                        reply.error("IMPORT_ERROR", e.message)
+                    }
+                } else {
+                    reply.success(null)
+                }
+            }
+
+            REQ_PICK_FOLDER -> {
+                val reply = pendingFolderResult
+                pendingFolderResult = null
+                if (reply == null) return
+
+                if (resultCode == Activity.RESULT_OK && data?.data != null) {
+                    val uri = data.data!!
+                    runCatching {
+                        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        contentResolver.takePersistableUriPermission(uri, flags)
+                    }
+                    val resolved = resolveTreeUriToPath(uri)
+                    reply.success(resolved)
+                } else {
+                    reply.success(null)
+                }
+            }
+        }
+    }
+
+    /** Best-effort conversion of a primary storage SAF tree URI into a writable File path. */
+    private fun resolveTreeUriToPath(uri: Uri): String? {
+        val lastSeg = uri.lastPathSegment ?: return null
+        if (lastSeg.startsWith("primary:")) {
+            val rel = lastSeg.removePrefix("primary:")
+            val path = File(Environment.getExternalStorageDirectory(), rel)
+            return path.absolutePath
+        }
+        return null
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -91,7 +181,7 @@ class MainActivity : FlutterActivity() {
 
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
-        // 1. Native YouTube search & stream resolution channel
+        // 1. Native YouTube search, channels, discovery & stream extraction
         MethodChannel(messenger, CHANNEL_YOUTUBE).setMethodCallHandler { call, result ->
             val reply = safeReply(result)
             when (call.method) {
@@ -274,16 +364,105 @@ class MainActivity : FlutterActivity() {
                     result.success(deleted)
                 }
 
+                "configureStorage" -> {
+                    val rootPath = call.argument<String>("rootPath")
+                    val useSubfolders = call.argument<Boolean>("useSubfolders") ?: true
+                    downloadEngine.configureStorage(rootPath, useSubfolders)
+                    result.success(downloadEngine.getEffectiveDownloadDir().absolutePath)
+                }
+
+                "storageInfo" -> {
+                    result.success(downloadEngine.getStorageInfo())
+                }
+
+                "clearCache" -> {
+                    result.success(downloadEngine.clearTempCache())
+                }
+
+                "presetPaths" -> {
+                    val appExternal = File(getExternalFilesDir(null) ?: filesDir, "Onda")
+                    val downloads = File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        "Onda",
+                    )
+                    val music = File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+                        "Onda",
+                    )
+                    result.success(
+                        mapOf(
+                            "app" to appExternal.absolutePath,
+                            "downloads" to downloads.absolutePath,
+                            "music" to music.absolutePath,
+                        ),
+                    )
+                }
+
                 else -> result.notImplemented()
             }
         }
 
         EventChannel(messenger, CHANNEL_DOWNLOAD_EVENTS).setStreamHandler(downloadEngine)
+
+        // 4. Native SAF Backup & Folder Picker channel
+        MethodChannel(messenger, CHANNEL_STORAGE).setMethodCallHandler { call, result ->
+            val reply = safeReply(result)
+            when (call.method) {
+                "exportBackup" -> {
+                    val fileName = call.argument<String>("fileName") ?: "onda_backup.json"
+                    val content = call.argument<String>("content") ?: "{}"
+                    pendingExportContent = content
+                    pendingExportResult = reply
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_TITLE, fileName)
+                    }
+                    runCatching {
+                        startActivityForResult(intent, REQ_EXPORT_BACKUP)
+                    }.onFailure { e ->
+                        pendingExportResult = null
+                        pendingExportContent = null
+                        reply.error("EXPORT_UNAVAILABLE", e.message)
+                    }
+                }
+
+                "importBackup" -> {
+                    pendingImportResult = reply
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/json"
+                    }
+                    runCatching {
+                        startActivityForResult(intent, REQ_IMPORT_BACKUP)
+                    }.onFailure { e ->
+                        pendingImportResult = null
+                        reply.error("IMPORT_UNAVAILABLE", e.message)
+                    }
+                }
+
+                "pickFolder" -> {
+                    pendingFolderResult = reply
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    runCatching {
+                        startActivityForResult(intent, REQ_PICK_FOLDER)
+                    }.onFailure { e ->
+                        pendingFolderResult = null
+                        reply.error("FOLDER_PICKER_UNAVAILABLE", e.message)
+                    }
+                }
+
+                else -> result.notImplemented()
+            }
+        }
     }
 
     override fun onDestroy() {
         activeSearchJob?.cancel()
         bridgeScope.cancel()
+        pendingExportResult = null
+        pendingImportResult = null
+        pendingFolderResult = null
         if (::audioEngine.isInitialized) audioEngine.release()
         if (::downloadEngine.isInitialized) downloadEngine.release()
         super.onDestroy()
@@ -291,10 +470,15 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val REQ_POST_NOTIFICATIONS = 1001
+        private const val REQ_EXPORT_BACKUP = 1002
+        private const val REQ_IMPORT_BACKUP = 1003
+        private const val REQ_PICK_FOLDER = 1004
+
         private const val CHANNEL_YOUTUBE = "com.onda.app/youtube"
         private const val CHANNEL_PLAYER = "com.onda.app/player"
         private const val CHANNEL_PLAYER_EVENTS = "com.onda.app/player_events"
         private const val CHANNEL_DOWNLOADER = "com.onda.app/downloader"
         private const val CHANNEL_DOWNLOAD_EVENTS = "com.onda.app/download_events"
+        private const val CHANNEL_STORAGE = "com.onda.app/storage"
     }
 }

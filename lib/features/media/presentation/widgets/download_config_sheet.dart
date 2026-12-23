@@ -8,6 +8,8 @@ import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/content_type_pill.dart';
 import '../../../../core/widgets/expressive_widgets.dart';
 import '../../../../core/widgets/media_artwork.dart';
+import '../../../settings/domain/app_settings.dart';
+import '../../../settings/presentation/providers/settings_provider.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
 
@@ -35,7 +37,8 @@ class DownloadConfigSheet extends ConsumerStatefulWidget {
 }
 
 class _DownloadConfigSheetState extends ConsumerState<DownloadConfigSheet> {
-  DownloadFormat _format = DownloadFormat.audio;
+  late DownloadFormat _format =
+      ref.read(settingsProvider).defaultDownloadFormat;
   late ContentType _selectedType = widget.item.contentType;
   ResolvedMediaStreams? _streams;
   StreamOption? _selectedOption;
@@ -46,6 +49,35 @@ class _DownloadConfigSheetState extends ConsumerState<DownloadConfigSheet> {
   void initState() {
     super.initState();
     _resolve();
+  }
+
+  StreamOption? _pickPreferred(
+    List<StreamOption> options,
+    DownloadFormat format,
+  ) {
+    if (options.isEmpty) return null;
+    final settings = ref.read(settingsProvider);
+    if (format == DownloadFormat.audio) {
+      return switch (settings.defaultAudioQuality) {
+        AudioQualityPref.highest => options.first,
+        AudioQualityPref.balanced => options.reduce(
+            (a, b) => (a.bitrateKbps - 128).abs() <= (b.bitrateKbps - 128).abs()
+                ? a
+                : b,
+          ),
+        AudioQualityPref.voiceSaver => options.reduce(
+            (a, b) => a.bitrateKbps <= b.bitrateKbps ? a : b,
+          ),
+      };
+    }
+    final targetH = settings.defaultVideoQuality.targetHeight;
+    int parseH(StreamOption o) =>
+        int.tryParse(o.resolution.replaceAll(RegExp(r'[^0-9]'), '')) ?? 360;
+    return options.reduce(
+      (a, b) => (parseH(a) - targetH).abs() <= (parseH(b) - targetH).abs()
+          ? a
+          : b,
+    );
   }
 
   Future<void> _resolve() async {
@@ -63,7 +95,7 @@ class _DownloadConfigSheetState extends ConsumerState<DownloadConfigSheet> {
           : resolved.videoOptions;
       setState(() {
         _streams = resolved;
-        _selectedOption = options.firstOrNull;
+        _selectedOption = _pickPreferred(options, _format);
         _loading = false;
       });
     } catch (_) {
@@ -83,7 +115,7 @@ class _DownloadConfigSheetState extends ConsumerState<DownloadConfigSheet> {
         : (_streams?.videoOptions ?? const <StreamOption>[]);
     setState(() {
       _format = next;
-      _selectedOption = options.firstOrNull;
+      _selectedOption = _pickPreferred(options, next);
     });
   }
 

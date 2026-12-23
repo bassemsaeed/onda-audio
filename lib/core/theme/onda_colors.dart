@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Material 3 Expressive tonal dark palette for Onda.
-/// Uses layered tonal containers instead of flat grey boxes + wireframe borders.
+import '../../features/settings/domain/app_settings.dart';
+
+/// Material 3 Expressive tonal palette supporting Dark, AMOLED, Light,
+/// and 5 live customizable accent color seeds.
 @immutable
 class OndaColors extends ThemeExtension<OndaColors> {
   const OndaColors({
@@ -79,6 +81,61 @@ class OndaColors extends ThemeExtension<OndaColors> {
     funTint: Color(0xFFE3B8FF),
     funContainer: Color(0xFF472162),
   );
+
+  static OndaColors forConfig({
+    required Brightness brightness,
+    required OndaAccent accentSeed,
+    required bool amoledBlack,
+  }) {
+    final seed = ColorScheme.fromSeed(
+      seedColor: accentSeed.swatch,
+      brightness: brightness,
+    );
+
+    if (brightness == Brightness.dark) {
+      final canvas = amoledBlack ? const Color(0xFF000000) : const Color(0xFF100E13);
+      final surface = amoledBlack ? const Color(0xFF0C0B0F) : const Color(0xFF19161E);
+      final subtle = amoledBlack ? const Color(0xFF16141B) : const Color(0xFF231F2A);
+      final highlight = amoledBlack ? const Color(0xFF211E28) : const Color(0xFF2E2937);
+      return dark.copyWith(
+        canvas: canvas,
+        surface: surface,
+        surfaceSubtle: subtle,
+        surfaceHighlight: highlight,
+        accent: seed.primary,
+        accentContainer: seed.primaryContainer,
+        onAccentContainer: seed.onPrimaryContainer,
+        podcastTint: seed.primary,
+        podcastContainer: seed.primaryContainer,
+      );
+    }
+
+    return OndaColors(
+      canvas: const Color(0xFFFBF7F9),
+      surface: const Color(0xFFF3EEF2),
+      surfaceSubtle: const Color(0xFFEAE3EA),
+      surfaceHighlight: const Color(0xFFE0D8E2),
+      border: const Color(0xFFD0C6D3),
+      inkPrimary: const Color(0xFF1D1A20),
+      inkSecondary: const Color(0xFF4D4652),
+      inkMuted: const Color(0xFF746B7A),
+      accent: seed.primary,
+      accentContainer: seed.primaryContainer,
+      onAccentContainer: seed.onPrimaryContainer,
+      live: const Color(0xFF0F7A53),
+      liveContainer: const Color(0xFFC5F2DD),
+      warning: const Color(0xFF8C6200),
+      destructive: const Color(0xFFB83232),
+      lectureTint: const Color(0xFF22509E),
+      lectureContainer: const Color(0xFFD6E3FF),
+      podcastTint: seed.primary,
+      podcastContainer: seed.primaryContainer,
+      videoTint: const Color(0xFF0F6B4A),
+      videoContainer: const Color(0xFFC4F0DC),
+      funTint: const Color(0xFF6B3296),
+      funContainer: const Color(0xFFF0DBFF),
+    );
+  }
 
   Color get accentSoft => accent.withValues(alpha: 0.16);
   Color get liveSoft => live.withValues(alpha: 0.16);

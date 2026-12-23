@@ -6,6 +6,7 @@ import '../../data/local_store.dart';
 import '../../data/media_repository.dart';
 import '../../data/native_channel_bridge.dart';
 import '../../domain/media_models.dart';
+import '../../../settings/presentation/providers/settings_provider.dart';
 
 // ---------------------------------------------------------------------------
 // Core Dependency Providers
@@ -160,6 +161,18 @@ class RecentSearchesNotifier extends Notifier<List<String>> {
   void clearAll() {
     state = const [];
     ref.read(localStoreProvider).saveRecentSearches(const []);
+  }
+
+  void mergeTerms(List<String> incoming) {
+    final seen = <String>{};
+    final merged = <String>[];
+    for (final term in [...state, ...incoming]) {
+      final key = term.trim().toLowerCase();
+      if (key.isEmpty || !seen.add(key)) continue;
+      merged.add(term.trim());
+    }
+    state = merged.take(10).toList(growable: false);
+    ref.read(localStoreProvider).saveRecentSearches(state);
   }
 }
 
@@ -319,6 +332,20 @@ class MediaListsNotifier extends Notifier<List<MediaList>> {
     }).toList(growable: false);
     _save();
   }
+
+  void mergeLists(List<MediaList> incoming) {
+    final existingIds = state.map((l) => l.id).toSet();
+    state = [
+      ...state,
+      ...incoming.where((l) => !existingIds.contains(l.id)),
+    ];
+    _save();
+  }
+
+  void replaceAll(List<MediaList> next) {
+    state = next;
+    _save();
+  }
 }
 
 final mediaListsProvider = NotifierProvider<MediaListsNotifier, List<MediaList>>(
@@ -365,6 +392,20 @@ class BookmarksNotifier extends Notifier<List<AudioBookmark>> {
 
   void deleteBookmark(String id) {
     state = state.where((b) => b.id != id).toList(growable: false);
+    _save();
+  }
+
+  void mergeBookmarks(List<AudioBookmark> incoming) {
+    final existingIds = state.map((b) => b.id).toSet();
+    state = [
+      ...state,
+      ...incoming.where((b) => !existingIds.contains(b.id)),
+    ];
+    _save();
+  }
+
+  void replaceAll(List<AudioBookmark> next) {
+    state = next;
     _save();
   }
 }
@@ -432,9 +473,12 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
     final seq = ++_playSeq;
     _saveCurrentResumePosition(forcePersist: true);
 
+    final settings = ref.read(settingsProvider);
     final savedPos = startAt ??
-        _resumeMemory[item.id] ??
-        Duration(seconds: item.resumePositionSeconds);
+        (settings.autoResume
+            ? (_resumeMemory[item.id] ??
+                Duration(seconds: item.resumePositionSeconds))
+            : Duration.zero);
     final totalDur = Duration(seconds: item.durationSeconds.clamp(0, 359999));
 
     final effectiveQueue = queue ??
@@ -493,8 +537,13 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
         );
         return;
       }
+      await bridge.setAudioSpeed(settings.defaultSpeed);
+      await bridge.setEqPreset(settings.defaultEqPreset);
+      if (seq != _playSeq || !ref.mounted) return;
       state = state.copyWith(
         isNativeEngine: true,
+        speed: settings.defaultSpeed,
+        eqPreset: settings.defaultEqPreset,
         status: PlaybackStatus.buffering,
       );
     } on NativeExtractorException catch (e) {
@@ -805,7 +854,7 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
       state = state.copyWith(sleepAtEndOfTrack: false);
       return;
     }
-    if (state.hasNext) {
+    if (state.hasNext && ref.read(settingsProvider).autoPlayNext) {
       skipNext();
     }
   }
