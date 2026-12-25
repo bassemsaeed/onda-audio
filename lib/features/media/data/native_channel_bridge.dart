@@ -31,9 +31,15 @@ class NativeChannelBridge {
       EventChannel('com.onda.app/download_events');
   static const _storageChannel = MethodChannel('com.onda.app/storage');
   static const _subtitlesChannel = MethodChannel('com.onda.app/subtitles');
+  static const _subtitleModelEventsChannel =
+      EventChannel('com.onda.app/subtitle_model_events');
   static const _intentsChannel = MethodChannel('com.onda.app/intents');
   static const _intentEventsChannel = EventChannel('com.onda.app/intent_events');
   static const _videoChannel = MethodChannel('com.onda.app/video');
+  static const _inlineVideoChannel =
+      MethodChannel('com.onda.app/inline_video_ctrl');
+  static const _inlineVideoEventsChannel =
+      EventChannel('com.onda.app/inline_video_events');
 
   Future<NativeEngineInfo> getEngineInfo() async {
     try {
@@ -834,6 +840,31 @@ class NativeChannelBridge {
     }
   }
 
+  Future<bool> cancelMlKitModel(String langCode) async {
+    try {
+      return await _subtitlesChannel.invokeMethod<bool>(
+            'cancelModel',
+            <String, dynamic>{'langCode': langCode},
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Stream<Map<Object?, Object?>> mlKitModelProgressEvents() {
+    try {
+      return _subtitleModelEventsChannel
+          .receiveBroadcastStream()
+          .where((event) => event is Map<Object?, Object?>)
+          .cast<Map<Object?, Object?>>();
+    } on MissingPluginException {
+      return const Stream.empty();
+    }
+  }
+
   Future<bool> saveAiKey(String apiKey) async {
     try {
       return await _subtitlesChannel.invokeMethod<bool>(
@@ -989,6 +1020,167 @@ class NativeChannelBridge {
       );
     } on PlatformException catch (e) {
       throw NativeExtractorException(e.message ?? 'Could not open video.');
+    }
+  }
+
+  Future<bool> startInlineVideo({
+    required String videoId,
+    required bool isLocal,
+    String? localPath,
+    required int positionMs,
+    required double speed,
+    required int preampDb,
+    required String audioTrackKey,
+    required int wifiMaxHeight,
+    required int cellularMaxHeight,
+    required String preferCodec,
+    required String sponsorBlockJson,
+  }) async {
+    try {
+      return await _inlineVideoChannel.invokeMethod<bool>(
+            'start',
+            <String, dynamic>{
+              'videoId': videoId,
+              'isLocal': isLocal,
+              'localPath': localPath,
+              'positionMs': positionMs,
+              'speed': speed,
+              'preampDb': preampDb,
+              'audioTrackKey': audioTrackKey,
+              'wifiMaxHeight': wifiMaxHeight,
+              'cellularMaxHeight': cellularMaxHeight,
+              'preferCodec': preferCodec,
+              'sponsorBlockJson': sponsorBlockJson,
+            },
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<bool> pauseInlineVideo() => _invokeInlineSimple('pause');
+  Future<bool> resumeInlineVideo() => _invokeInlineSimple('resume');
+
+  Future<bool> seekInlineVideo(int positionMs) async {
+    try {
+      return await _inlineVideoChannel.invokeMethod<bool>(
+            'seekTo',
+            <String, dynamic>{'positionMs': positionMs},
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<bool> setInlineVideoSpeed(double speed) async {
+    try {
+      return await _inlineVideoChannel.invokeMethod<bool>(
+            'setSpeed',
+            <String, dynamic>{'speed': speed},
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<bool> setInlineVideoPreampDb(int db) async {
+    try {
+      return await _inlineVideoChannel.invokeMethod<bool>(
+            'setPreampDb',
+            <String, dynamic>{'preampDb': db.clamp(0, 9)},
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<bool> selectInlineVideoQuality({
+    required int height,
+    String? codec,
+  }) async {
+    try {
+      return await _inlineVideoChannel.invokeMethod<bool>(
+            'selectQuality',
+            <String, dynamic>{
+              'height': height,
+              if (codec != null && codec.isNotEmpty) 'codec': codec,
+            },
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<bool> skipInlineSponsor({
+    required String id,
+    required int endMs,
+  }) async {
+    try {
+      return await _inlineVideoChannel.invokeMethod<bool>(
+            'skipSponsor',
+            <String, dynamic>{'id': id, 'endMs': endMs},
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<int> stopInlineVideo() async {
+    try {
+      return await _inlineVideoChannel.invokeMethod<int>('stop') ?? 0;
+    } on MissingPluginException {
+      return 0;
+    } on PlatformException {
+      return 0;
+    }
+  }
+
+  Future<int> getInlineVideoPositionMs() async {
+    try {
+      return await _inlineVideoChannel.invokeMethod<int>('positionMs') ?? 0;
+    } on MissingPluginException {
+      return 0;
+    } on PlatformException {
+      return 0;
+    }
+  }
+
+  Stream<Map<Object?, Object?>> inlineVideoEvents() {
+    try {
+      return _inlineVideoEventsChannel
+          .receiveBroadcastStream()
+          .where((event) => event is Map<Object?, Object?>)
+          .cast<Map<Object?, Object?>>();
+    } on MissingPluginException {
+      return const Stream.empty();
+    }
+  }
+
+  Future<bool> _invokeInlineSimple(String method) async {
+    try {
+      return await _inlineVideoChannel.invokeMethod<bool>(method) ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
     }
   }
 

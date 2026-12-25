@@ -9,6 +9,7 @@ import '../../data/native_channel_bridge.dart';
 import '../../domain/media_models.dart';
 import '../../../settings/domain/app_settings.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
+import 'inline_video_provider.dart';
 
 // ---------------------------------------------------------------------------
 // Core Dependency Providers
@@ -800,11 +801,62 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
     ref.read(localStoreProvider).saveSession(session);
   }
 
+  /// Pauses background audio cleanly before inline video starts, preserving
+  /// the active item, queue, chapters, speed, and exact timestamp.
+  Future<void> pauseForVideoHandoff() async {
+    _playSeq++;
+    _saveCurrentResumePosition(forcePersist: true);
+    if (state.isNativeEngine) {
+      await ref.read(nativeBridgeProvider).pauseAudio();
+    }
+    if (!ref.mounted) return;
+    if (state.status == PlaybackStatus.playing ||
+        state.status == PlaybackStatus.buffering) {
+      state = state.copyWith(status: PlaybackStatus.paused);
+    }
+  }
+
+  /// Mirrors live inline video or fullscreen video position/duration/status
+  /// back into `audioPlayerProvider` without starting audio playback.
+  void syncFromVideoHandoff({
+    required Duration position,
+    Duration? duration,
+    double? speed,
+    bool completed = false,
+    bool? playingState,
+  }) {
+    final item = state.currentItem;
+    if (item == null) return;
+    final nextDur = (duration != null && duration > Duration.zero)
+        ? duration
+        : state.duration;
+    final clampedPos =
+        nextDur > Duration.zero ? _clampDuration(position, nextDur) : position;
+    _resumeMemory[item.id] = clampedPos;
+    final nextStatus = completed
+        ? PlaybackStatus.completed
+        : (playingState == null
+            ? state.status
+            : (playingState ? PlaybackStatus.playing : PlaybackStatus.paused));
+    state = state.copyWith(
+      position: clampedPos,
+      duration: nextDur,
+      speed: speed ?? state.speed,
+      status: nextStatus,
+    );
+    final sec = clampedPos.inSeconds;
+    if (sec - _lastPersistedSec >= 10 || completed) {
+      _lastPersistedSec = sec;
+      _persistSessionNow();
+    }
+  }
+
   /// Opens the current item (or an offline downloaded Vault MP4) in the
   /// fullscreen ad-free native Media3 [OndaVideoActivity]. Handles seamless
   /// Audio <-> Video handoff preserving exact positionMs, audio track & speed!
   Future<VideoPlayerResult?> openInVideoPlayer({
     DownloadTask? offlineTask,
+    int? overridePositionMs,
   }) async {
     final item = offlineTask?.item ?? state.currentItem;
     if (item == null) return null;
@@ -817,13 +869,19 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
       _ => null,
     };
 
-    final startPosMs = isLocalVideo
-        ? (_resumeMemory[item.id]?.inMilliseconds ?? 0)
-        : state.position.inMilliseconds;
+    // Ensure inline video is stopped so fullscreen never double-plays!
+    if (ref.read(inlineVideoProvider).isActive) {
+      await ref.read(inlineVideoProvider.notifier).stopSilently(syncPosition: false);
+    }
+
+    final startPosMs = overridePositionMs ??
+        (isLocalVideo
+            ? (_resumeMemory[item.id]?.inMilliseconds ?? 0)
+            : state.position.inMilliseconds);
 
     // Pause background audio immediately so audio and video never overlap.
     if (state.isPlaying) {
-      await togglePlayPause();
+      await pauseForVideoHandoff();
     } else if (state.isNativeEngine) {
       unawaited(ref.read(nativeBridgeProvider).pauseAudio());
     }
@@ -928,6 +986,10 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
     Duration? startAt,
   }) async {
     final seq = ++_playSeq;
+    if (ref.read(inlineVideoProvider).isActive) {
+      await ref.read(inlineVideoProvider.notifier).stopSilently(syncPosition: false);
+      if (seq != _playSeq || !ref.mounted) return;
+    }
     _saveCurrentResumePosition(forcePersist: true);
 
     final settings = ref.read(settingsProvider);
@@ -1149,6 +1211,10 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
 
   Future<void> playOfflineTask(DownloadTask task) async {
     final seq = ++_playSeq;
+    if (ref.read(inlineVideoProvider).isActive) {
+      await ref.read(inlineVideoProvider.notifier).stopSilently(syncPosition: false);
+      if (seq != _playSeq || !ref.mounted) return;
+    }
     _saveCurrentResumePosition(forcePersist: true);
 
     final localPath = switch (task.status) {
@@ -1201,6 +1267,10 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
 
   Future<void> togglePlayPause() async {
     if (!state.hasTrack) return;
+    if (ref.read(inlineVideoProvider).isActive) {
+      await ref.read(inlineVideoProvider.notifier).togglePlayPause();
+      return;
+    }
     if (state.status == PlaybackStatus.error) {
       await retryCurrent();
       return;
@@ -1228,6 +1298,12 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
     final clamped = _clampDuration(position, state.duration);
     state = state.copyWith(position: clamped);
     _saveCurrentResumePosition(forcePersist: true);
+    if (ref.read(inlineVideoProvider).isActive) {
+      await ref
+          .read(inlineVideoProvider.notifier)
+          .seekTo(clamped.inMilliseconds);
+      return;
+    }
     if (state.isNativeEngine) {
       await ref
           .read(nativeBridgeProvider)
@@ -1240,7 +1316,9 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
   Future<void> setSpeed(double speed) async {
     final clamped = speed.clamp(0.5, 2.5);
     state = state.copyWith(speed: clamped);
-    if (state.isNativeEngine) {
+    if (ref.read(inlineVideoProvider).isActive) {
+      await ref.read(inlineVideoProvider.notifier).setSpeed(clamped);
+    } else if (state.isNativeEngine) {
       await ref.read(nativeBridgeProvider).setAudioSpeed(clamped);
     }
   }
@@ -1253,6 +1331,9 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
   Future<void> setPreampDb(int db) async {
     final safe = db.clamp(0, 9);
     state = state.copyWith(preampDb: safe);
+    if (ref.read(inlineVideoProvider).isActive) {
+      await ref.read(inlineVideoProvider.notifier).setPreampDb(safe);
+    }
     await ref.read(nativeBridgeProvider).setPreampDb(safe);
   }
 

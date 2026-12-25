@@ -1098,7 +1098,7 @@ class SettingsScreen extends ConsumerWidget {
                   children: [
                     Text('Onda', style: text.titleMedium),
                     const Spacer(),
-                    Text('v1.7.1', style: text.labelMedium),
+                    Text('v1.8.0', style: text.labelMedium),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -1263,7 +1263,7 @@ class SettingsScreen extends ConsumerWidget {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => const _MlKitModelsSheet(),
+      builder: (_) => const MlKitModelsSheet(),
     );
   }
 
@@ -1390,65 +1390,121 @@ class _GroupedTile extends StatelessWidget {
   }
 }
 
-class _MlKitModelsSheet extends ConsumerStatefulWidget {
-  const _MlKitModelsSheet();
+class MlKitModelsSheet extends ConsumerStatefulWidget {
+  const MlKitModelsSheet({super.key});
 
   @override
-  ConsumerState<_MlKitModelsSheet> createState() => _MlKitModelsSheetState();
+  ConsumerState<MlKitModelsSheet> createState() => _MlKitModelsSheetState();
 }
 
-class _MlKitModelsSheetState extends ConsumerState<_MlKitModelsSheet> {
-  final Set<String> _busy = {};
+class _MlKitModelsSheetState extends ConsumerState<MlKitModelsSheet> {
+  final Set<String> _deleting = {};
 
-  Future<void> _download(String code) async {
-    setState(() => _busy.add(code));
+  Future<void> _delete(String code) async {
+    setState(() => _deleting.add(code));
     try {
-      await ref.read(nativeBridgeProvider).downloadMlKitModel(code);
+      await ref.read(nativeBridgeProvider).deleteMlKitModel(code);
+      ref.read(mlKitDownloadsProvider.notifier).dismissStatus(code);
       ref.invalidate(mlKitModelsProvider);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Download failed: $e')),
-      );
     } finally {
-      if (mounted) setState(() => _busy.remove(code));
+      if (mounted) setState(() => _deleting.remove(code));
     }
   }
 
-  Future<void> _delete(String code) async {
-    setState(() => _busy.add(code));
-    try {
-      await ref.read(nativeBridgeProvider).deleteMlKitModel(code);
-      ref.invalidate(mlKitModelsProvider);
-    } finally {
-      if (mounted) setState(() => _busy.remove(code));
-    }
+  Future<void> _disableWifiOnlyAndRetry(String code) async {
+    await ref.read(settingsProvider.notifier).setMlKitWifiOnly(false);
+    if (!mounted) return;
+    await ref.read(mlKitDownloadsProvider.notifier).startDownload(code);
   }
 
   @override
   Widget build(BuildContext context) {
+    final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final wifiOnly = ref.watch(settingsProvider.select((s) => s.mlKitWifiOnly));
     final installed =
         (ref.watch(mlKitModelsProvider).value ?? const <String>[]).toSet();
+    final downloads = ref.watch(mlKitDownloadsProvider);
+    final activeCount = downloads.values.where((d) => d.isActive).length;
 
     return DraggableScrollableSheet(
       expand: false,
-      initialChildSize: 0.72,
-      minChildSize: 0.45,
-      maxChildSize: 0.9,
+      initialChildSize: 0.78,
+      minChildSize: 0.5,
+      maxChildSize: 0.92,
       builder: (ctx, scrollController) => Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
             child: Row(
               children: [
-                Text('Offline Language Packs', style: text.titleLarge),
-                const Spacer(),
-                Text('~30 MB each', style: text.labelSmall),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Offline Language Packs', style: text.titleLarge),
+                      const SizedBox(height: 2),
+                      Text(
+                        activeCount > 0
+                            ? '$activeCount downloading · ~30 MB each'
+                            : '${installed.length} installed · ~30 MB each',
+                        style: text.labelSmall?.copyWith(color: c.inkSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                if (installed.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: ShapeDecoration(
+                      color: c.liveContainer,
+                      shape: const StadiumBorder(),
+                    ),
+                    child: Text(
+                      'Offline Ready',
+                      style: TextStyle(
+                        color: c.live,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
+
+          // Helpful online-translation tip so users don't download unnecessarily
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: c.border.withValues(alpha: 0.4)),
+              ),
+              child: Row(
+                children: [
+                  Icon(LucideIcons.sparkles, size: 15, color: c.accent),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      'Tip: YouTube auto-translated captions already work online without downloading packs.',
+                      style: text.bodySmall?.copyWith(
+                        color: c.inkSecondary,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
           SwitchListTile(
             title: const Text('Wi-Fi Only Downloads'),
             subtitle: const Text('Avoid mobile data when fetching packs'),
@@ -1458,36 +1514,242 @@ class _MlKitModelsSheetState extends ConsumerState<_MlKitModelsSheet> {
           ),
           const Divider(height: 1),
           Expanded(
-            child: ListView.builder(
+            child: ListView.separated(
               controller: scrollController,
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
               itemCount: kSupportedSubtitleLangs.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 9),
               itemBuilder: (_, idx) {
                 final lang = kSupportedSubtitleLangs[idx];
                 final isInstalled = installed.contains(lang.code);
-                final isBusy = _busy.contains(lang.code);
-                return ListTile(
-                  title: Text(lang.nativeLabel),
-                  subtitle: Text(lang.label),
-                  trailing: isBusy
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : isInstalled
-                          ? IconButton(
+                final isDeleting = _deleting.contains(lang.code);
+                final progress = downloads[lang.code];
+                final isActive = progress != null && progress.isActive;
+                final isFailed = progress != null && progress.isFailed;
+
+                return AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+                  decoration: BoxDecoration(
+                    color: isActive
+                        ? scheme.primaryContainer.withValues(alpha: 0.24)
+                        : (isFailed
+                            ? c.destructive.withValues(alpha: 0.08)
+                            : scheme.surfaceContainerLow),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: isActive
+                          ? scheme.primary.withValues(alpha: 0.45)
+                          : (isFailed
+                              ? c.destructive.withValues(alpha: 0.4)
+                              : c.border.withValues(alpha: 0.3)),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        lang.nativeLabel,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: text.titleSmall?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    if (isInstalled && !isActive) ...[
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2,
+                                        ),
+                                        decoration: ShapeDecoration(
+                                          color: c.liveContainer,
+                                          shape: const StadiumBorder(),
+                                        ),
+                                        child: Text(
+                                          'Installed',
+                                          style: TextStyle(
+                                            color: c.live,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  lang.label,
+                                  style: text.bodySmall?.copyWith(
+                                    color: c.inkSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          if (isDeleting)
+                            const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          else if (isActive)
+                            TextButton.icon(
+                              onPressed: () => ref
+                                  .read(mlKitDownloadsProvider.notifier)
+                                  .cancelDownload(lang.code),
+                              icon: const Icon(LucideIcons.x, size: 15),
+                              label: const Text('Cancel'),
+                              style: TextButton.styleFrom(
+                                foregroundColor: c.inkSecondary,
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            )
+                          else if (isInstalled)
+                            IconButton(
                               tooltip: 'Remove pack',
                               onPressed: () => _delete(lang.code),
                               icon: Icon(
                                 LucideIcons.trash2,
                                 size: 18,
-                                color: context.onda.destructive,
+                                color: c.destructive,
                               ),
                             )
-                          : FilledButton.tonal(
-                              onPressed: () => _download(lang.code),
-                              child: const Text('Get'),
+                          else
+                            FilledButton.tonalIcon(
+                              onPressed: () => ref
+                                  .read(mlKitDownloadsProvider.notifier)
+                                  .startDownload(lang.code),
+                              icon: const Icon(LucideIcons.download, size: 14),
+                              label: const Text('Get'),
                             ),
+                        ],
+                      ),
+
+                      // Live stage + elapsed timer + progress bar!
+                      if (isActive) ...[
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                progress.message ?? progress.stageLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: text.labelSmall?.copyWith(
+                                  color: scheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '${progress.elapsedSec}s',
+                              style: text.labelSmall?.copyWith(
+                                color: c.inkSecondary,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(99),
+                          child: TweenAnimationBuilder<double>(
+                            duration: const Duration(milliseconds: 550),
+                            curve: Curves.easeOutCubic,
+                            tween: Tween<double>(
+                              begin: 0.04,
+                              end: progress.estimatedFraction,
+                            ),
+                            builder: (_, val, _) => LinearProgressIndicator(
+                              value: val,
+                              minHeight: 5,
+                              backgroundColor:
+                                  scheme.onSurface.withValues(alpha: 0.12),
+                              color: scheme.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+
+                      // Inline actionable failure banner
+                      if (isFailed) ...[
+                        const SizedBox(height: 10),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              LucideIcons.triangleAlert,
+                              size: 14,
+                              color: c.destructive,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                progress.error ?? 'Download failed.',
+                                style: text.bodySmall?.copyWith(
+                                  color: c.destructive,
+                                  height: 1.25,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            if (progress.isWifiOnlyError)
+                              FilledButton.tonal(
+                                onPressed: () =>
+                                    _disableWifiOnlyAndRetry(lang.code),
+                                style: FilledButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                child: const Text('Use Mobile Data & Retry'),
+                              )
+                            else
+                              FilledButton.tonal(
+                                onPressed: () => ref
+                                    .read(mlKitDownloadsProvider.notifier)
+                                    .startDownload(lang.code),
+                                style: FilledButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                child: const Text('Retry'),
+                              ),
+                            TextButton(
+                              onPressed: () => ref
+                                  .read(mlKitDownloadsProvider.notifier)
+                                  .dismissStatus(lang.code),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              child: const Text('Dismiss'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
                 );
               },
             ),

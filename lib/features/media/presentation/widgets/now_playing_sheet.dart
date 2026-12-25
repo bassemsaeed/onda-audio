@@ -16,8 +16,10 @@ import '../providers/media_providers.dart';
 import '../providers/subtitle_provider.dart';
 import 'add_to_list_sheet.dart';
 import 'download_config_sheet.dart';
+import 'inline_video_player.dart';
 import 'queue_sheet.dart';
 import 'transcript_sheet.dart';
+import '../providers/inline_video_provider.dart';
 
 Future<void> showNowPlayingSheet(BuildContext context) {
   HapticFeedback.lightImpact();
@@ -31,26 +33,61 @@ Future<void> showNowPlayingSheet(BuildContext context) {
   );
 }
 
-class NowPlayingSheet extends ConsumerWidget {
+class NowPlayingSheet extends ConsumerStatefulWidget {
   const NowPlayingSheet({super.key});
 
   static const List<double> _speeds = [0.75, 1.0, 1.25, 1.5, 2.0];
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<NowPlayingSheet> createState() => _NowPlayingSheetState();
+}
+
+class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
+  InlineVideoNotifier? _inlineVideoNotifier;
+
+  @override
+  void initState() {
+    super.initState();
+    _inlineVideoNotifier = ref.read(inlineVideoProvider.notifier);
+  }
+
+  @override
+  void dispose() {
+    // Never leave an inline TextureView decoder running after the sheet closes.
+    final notifier = _inlineVideoNotifier;
+    if (notifier != null) {
+      notifier.stopSilently(syncPosition: true);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final c = context.onda;
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final state = ref.watch(audioPlayerProvider);
+    final inlineVideo = ref.watch(inlineVideoProvider);
     final item = state.currentItem;
 
     if (item == null) return const SizedBox.shrink();
 
     final notifier = ref.read(audioPlayerProvider.notifier);
+    final inlineNotifier = ref.read(inlineVideoProvider.notifier);
+    final isVideoMode = inlineVideo.isActive && inlineVideo.videoId == item.id;
     final trackBookmarks = ref
         .watch(bookmarksProvider)
         .where((b) => b.trackId == item.id)
         .toList(growable: false);
+
+    // Allow video mode for live streams or any track that has a completed MP4 download.
+    final hasOfflineVideo = ref.watch(downloadsProvider).any(
+          (t) =>
+              t.item.id == item.id &&
+              t.format == DownloadFormat.video &&
+              t.status is DownloadCompleted,
+        );
+    final canSwitchVideo = !state.isOfflineSource || hasOfflineVideo;
 
     final accentTint = ContentTypePill.tintFor(item.contentType, c);
     final accentContainer = ContentTypePill.containerFor(item.contentType, c);
@@ -102,7 +139,9 @@ class NowPlayingSheet extends ConsumerWidget {
                       children: [
                         _SourcePill(
                           isOffline: state.isOfflineSource,
-                          isBuffering: state.isBuffering,
+                          isBuffering: isVideoMode
+                              ? inlineVideo.isBuffering
+                              : state.isBuffering,
                         ),
                         const SizedBox(width: 6),
                         Flexible(
@@ -168,93 +207,60 @@ class NowPlayingSheet extends ConsumerWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 18),
 
-              // Full-width Expressive Hero Artwork with Watch Video toggle pill
-              Stack(
-                children: [
-                  Hero(
-                    tag: 'artwork_${item.id}',
-                    child: Container(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(30),
-                        boxShadow: [
-                          BoxShadow(
-                            color: accentTint.withValues(alpha: 0.24),
-                            blurRadius: 40,
-                            offset: const Offset(0, 14),
-                          ),
-                        ],
-                      ),
-                      child: AspectRatio(
-                        aspectRatio: 16 / 9.5,
-                        child: MediaArtwork(
-                          url: item.thumbnailUrl,
-                          contentType: item.contentType,
-                          seed: item.accentSeed,
-                          borderRadius: 30,
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (!state.isOfflineSource)
-                    Positioned(
-                      right: 12,
-                      bottom: 12,
-                      child: Material(
-                        color: Colors.black.withValues(alpha: 0.68),
-                        shape: const StadiumBorder(),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () async {
-                            HapticFeedback.lightImpact();
-                            try {
-                              final res = await notifier.openInVideoPlayer();
-                              if (!context.mounted) return;
-                              final err = res?.error;
-                              if (err != null && err.isNotEmpty) {
-                                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                                  SnackBar(content: Text('Video error: $err')),
-                                );
-                              }
-                            } catch (e) {
-                              if (!context.mounted) return;
-                              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                                SnackBar(content: Text('$e')),
-                              );
-                            }
-                          },
-                          child: const Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 7,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  LucideIcons.monitorPlay,
-                                  size: 14,
-                                  color: Colors.white,
-                                ),
-                                SizedBox(width: 6),
-                                Text(
-                                  'Video',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+              // YouTube Music-style sliding Audio | Video pill switcher
+              if (canSwitchVideo) ...[
+                const SizedBox(height: 12),
+                _MediaModeSwitcher(
+                  isVideo: isVideoMode,
+                  onChanged: (wantVideo) {
+                    if (wantVideo == isVideoMode) return;
+                    HapticFeedback.selectionClick();
+                    if (wantVideo) {
+                      inlineNotifier.switchToVideo();
+                    } else {
+                      inlineNotifier.switchToAudio(resumePlayback: true);
+                    }
+                  },
+                ),
+                const SizedBox(height: 14),
+              ] else
+                const SizedBox(height: 18),
+
+              // Hero slot: crossfades seamlessly between Thumbnail & Live Inline Media3 Video!
+              AspectRatio(
+                aspectRatio: 16 / 9,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 280),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  child: isVideoMode
+                      ? const InlineVideoPlayer(key: ValueKey('inline_video'))
+                      : Hero(
+                          key: ValueKey('artwork_${item.id}'),
+                          tag: 'artwork_${item.id}',
+                          child: Container(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(28),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: accentTint.withValues(alpha: 0.24),
+                                  blurRadius: 36,
+                                  offset: const Offset(0, 12),
                                 ),
                               ],
                             ),
+                            child: MediaArtwork(
+                              url: item.thumbnailUrl,
+                              contentType: item.contentType,
+                              seed: item.accentSeed,
+                              borderRadius: 28,
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-                ],
+                ),
               ),
-              const SizedBox(height: 22),
+              const SizedBox(height: 20),
 
               // Title & Channel
               Align(
@@ -280,12 +286,14 @@ class NowPlayingSheet extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
 
-              // Compact Live Caption Strip (tap for full bilingual RTL transcript)
-              _LiveCaptionStrip(
-                positionMs: state.position.inMilliseconds,
-                onTap: () => showTranscriptSheet(context),
-              ),
-              const SizedBox(height: 12),
+              if (!isVideoMode) ...[
+                // Compact Live Caption Strip (tap for full bilingual RTL transcript)
+                _LiveCaptionStrip(
+                  positionMs: state.position.inMilliseconds,
+                  onTap: () => showTranscriptSheet(context),
+                ),
+                const SizedBox(height: 12),
+              ],
 
               // Interactive Waveform with A-B Loop Range Highlight & Chapter Ticks
               AcousticWaveform(
@@ -453,7 +461,7 @@ class NowPlayingSheet extends ConsumerWidget {
                   shape: const StadiumBorder(),
                 ),
                 child: Row(
-                  children: _speeds.map((spd) {
+                  children: NowPlayingSheet._speeds.map((spd) {
                     final selected = (state.speed - spd).abs() < 0.05;
                     return Expanded(
                       child: GestureDetector(
@@ -1149,6 +1157,113 @@ class _LiveCaptionStrip extends ConsumerWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Sleek YouTube Music-style sliding Audio | Video connected pill switcher.
+class _MediaModeSwitcher extends StatelessWidget {
+  const _MediaModeSwitcher({
+    required this.isVideo,
+    required this.onChanged,
+  });
+
+  final bool isVideo;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: 212,
+      height: 38,
+      padding: const EdgeInsets.all(3),
+      decoration: ShapeDecoration(
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.92),
+        shape: StadiumBorder(
+          side: BorderSide(color: c.border.withValues(alpha: 0.45)),
+        ),
+      ),
+      child: Stack(
+        children: [
+          AnimatedAlign(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            alignment: isVideo ? Alignment.centerRight : Alignment.centerLeft,
+            child: FractionallySizedBox(
+              widthFactor: 0.5,
+              heightFactor: 1.0,
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: scheme.primary,
+                  shape: const StadiumBorder(),
+                ),
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  key: const ValueKey('mode_switcher_audio'),
+                  customBorder: const StadiumBorder(),
+                  onTap: () => onChanged(false),
+                  child: Center(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          LucideIcons.headphones,
+                          size: 13.5,
+                          color: !isVideo ? scheme.onPrimary : c.inkSecondary,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          'Audio',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: !isVideo ? scheme.onPrimary : c.inkSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: InkWell(
+                  key: const ValueKey('mode_switcher_video'),
+                  customBorder: const StadiumBorder(),
+                  onTap: () => onChanged(true),
+                  child: Center(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          LucideIcons.monitorPlay,
+                          size: 13.5,
+                          color: isVideo ? scheme.onPrimary : c.inkSecondary,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          'Video',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: isVideo ? scheme.onPrimary : c.inkSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

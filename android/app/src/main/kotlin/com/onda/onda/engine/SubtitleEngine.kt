@@ -253,22 +253,141 @@ class SubtitleEngine(
         }.getOrDefault(emptyList())
     }
 
-    suspend fun downloadModel(langCode: String): Boolean = withContext(Dispatchers.IO) {
-        val mlLang = TranslateLanguage.fromLanguageTag(normalizeLang(langCode)) ?: return@withContext false
-        val model = TranslateRemoteModel.Builder(mlLang).build()
-        val conditions = DownloadConditions.Builder().apply {
-            if (OndaDataSaverConfig.mlKitWifiOnly) {
-                requireWifi()
-            }
-        }.build()
-        withTimeout(60_000L) {
-            RemoteModelManager.getInstance().download(model, conditions).awaitResult()
+    private val modelHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val activeModelCancels = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean>()
+    private var modelEventSink: io.flutter.plugin.common.EventChannel.EventSink? = null
+
+    val modelProgressHandler = object : io.flutter.plugin.common.EventChannel.StreamHandler {
+        override fun onListen(arguments: Any?, events: io.flutter.plugin.common.EventChannel.EventSink?) {
+            modelEventSink = events
         }
-        true
+        override fun onCancel(arguments: Any?) {
+            modelEventSink = null
+        }
+    }
+
+    private fun emitModelProgress(
+        langCode: String,
+        stage: String,
+        elapsedSec: Int = 0,
+        message: String? = null,
+        error: String? = null,
+    ) {
+        if (modelEventSink == null) return
+        val payload = mapOf(
+            "langCode" to langCode,
+            "stage" to stage,
+            "elapsedSec" to elapsedSec,
+            "message" to message,
+            "error" to error,
+        )
+        modelHandler.post { modelEventSink?.success(payload) }
+    }
+
+    fun cancelModelDownload(langCode: String): Boolean {
+        val key = normalizeLang(langCode)
+        activeModelCancels[key]?.set(true)
+        emitModelProgress(key, "cancelled", message = "Cancelled")
+        return true
+    }
+
+    private fun isOnUnmeteredWifi(): Boolean = runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            ?: return@runCatching false
+        val net = cm.activeNetwork ?: return@runCatching false
+        val caps = cm.getNetworkCapabilities(net) ?: return@runCatching false
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) ||
+            !cm.isActiveNetworkMetered
+    }.getOrDefault(false)
+
+    suspend fun downloadModel(langCode: String): Boolean = withContext(Dispatchers.IO) {
+        val norm = normalizeLang(langCode)
+        val mlLang = TranslateLanguage.fromLanguageTag(norm) ?: return@withContext false
+
+        // Fail FAST with a clear actionable error if Wi-Fi Only is enabled on cellular!
+        if (OndaDataSaverConfig.mlKitWifiOnly && !isOnUnmeteredWifi()) {
+            val msg = "Wi-Fi Only is enabled. Connect to Wi-Fi or turn off Wi-Fi Only to download (~30 MB)."
+            emitModelProgress(norm, "failed", 0, error = msg)
+            throw IllegalStateException(msg)
+        }
+
+        val cancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+        val prev = activeModelCancels.putIfAbsent(norm, cancelFlag)
+        if (prev != null) {
+            emitModelProgress(norm, "downloading", 0, message = "Already downloading…")
+            return@withContext false
+        }
+
+        val startMs = System.currentTimeMillis()
+        val ticker = object : Runnable {
+            override fun run() {
+                if (cancelFlag.get()) return
+                val sec = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
+                val stage = when {
+                    sec < 4 -> "waiting_play_services"
+                    sec < 12 -> "connecting"
+                    else -> "downloading"
+                }
+                val hint = when {
+                    sec < 4 -> "Preparing Google ML Kit…"
+                    sec < 12 -> "Connecting to model server…"
+                    sec < 45 -> "Downloading offline pack (~30 MB)…"
+                    else -> "Still downloading — slow network (${sec}s)…"
+                }
+                emitModelProgress(norm, stage, sec, message = hint)
+                modelHandler.postDelayed(this, 1000L)
+            }
+        }
+        modelHandler.post(ticker)
+
+        try {
+            val model = TranslateRemoteModel.Builder(mlLang).build()
+            val conditions = DownloadConditions.Builder().apply {
+                if (OndaDataSaverConfig.mlKitWifiOnly) {
+                    requireWifi()
+                }
+            }.build()
+            withTimeout(180_000L) {
+                RemoteModelManager.getInstance().download(model, conditions).awaitResult()
+            }
+            if (cancelFlag.get()) {
+                runCatching {
+                    RemoteModelManager.getInstance().deleteDownloadedModel(model)
+                }
+                emitModelProgress(norm, "cancelled", message = "Cancelled")
+                return@withContext false
+            }
+            val elapsed = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
+            emitModelProgress(norm, "completed", elapsed, message = "Ready offline (${elapsed}s)")
+            true
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            val msg = "Timed out after 3 min. Check Wi-Fi/Play Services and retry."
+            emitModelProgress(norm, "failed", 180, error = msg)
+            throw IllegalStateException(msg)
+        } catch (e: Exception) {
+            val raw = e.message.orEmpty()
+            val friendly = when {
+                raw.contains("network", ignoreCase = true) || raw.contains("UNAVAILABLE", ignoreCase = true) ->
+                    "Network error — check connection or disable Wi-Fi Only."
+                raw.contains("space", ignoreCase = true) ->
+                    "Not enough storage space (~40 MB free required)."
+                else -> raw.ifBlank { "Model download failed via Google Play Services." }
+            }
+            val elapsed = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
+            emitModelProgress(norm, "failed", elapsed, error = friendly)
+            throw IllegalStateException(friendly)
+        } finally {
+            cancelFlag.set(true)
+            modelHandler.removeCallbacks(ticker)
+            activeModelCancels.remove(norm, cancelFlag)
+        }
     }
 
     suspend fun deleteModel(langCode: String): Boolean = withContext(Dispatchers.IO) {
-        val mlLang = TranslateLanguage.fromLanguageTag(normalizeLang(langCode)) ?: return@withContext false
+        val norm = normalizeLang(langCode)
+        cancelModelDownload(norm)
+        val mlLang = TranslateLanguage.fromLanguageTag(norm) ?: return@withContext false
         val model = TranslateRemoteModel.Builder(mlLang).build()
         withTimeout(15_000L) {
             RemoteModelManager.getInstance().deleteDownloadedModel(model).awaitResult()

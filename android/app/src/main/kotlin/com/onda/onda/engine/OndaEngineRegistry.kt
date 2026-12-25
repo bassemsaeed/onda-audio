@@ -14,6 +14,9 @@ object OndaEngineRegistry {
     @Volatile
     private var subtitleEngineInstance: SubtitleEngine? = null
 
+    @Volatile
+    private var inlineVideoEngineInstance: OndaInlineVideoEngine? = null
+
     @Synchronized
     fun youtubeEngine(): YoutubeExtractorEngine {
         return youtubeEngineInstance ?: YoutubeExtractorEngine().also {
@@ -29,5 +32,20 @@ object OndaEngineRegistry {
         ).also {
             subtitleEngineInstance = it
         }
+    }
+
+    @Synchronized
+    fun inlineVideoEngine(context: Context): OndaInlineVideoEngine {
+        return inlineVideoEngineInstance ?: OndaInlineVideoEngine(
+            context.applicationContext,
+        ).also {
+            inlineVideoEngineInstance = it
+        }
+    }
+
+    @Synchronized
+    fun releaseInlineVideo() {
+        inlineVideoEngineInstance?.releaseAll()
+        inlineVideoEngineInstance = null
     }
 }

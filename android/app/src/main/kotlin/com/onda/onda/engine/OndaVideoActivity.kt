@@ -1,7 +1,7 @@
 package com.onda.onda.engine
 
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.Dialog
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
@@ -11,6 +11,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.media.audiofx.LoudnessEnhancer
@@ -37,8 +39,10 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -219,7 +223,7 @@ class OndaVideoActivity : Activity() {
     private lateinit var currentTimeView: TextView
     private lateinit var totalTimeView: TextView
     private lateinit var seekBar: OndaVideoSeekBar
-    private lateinit var playPauseBtn: TextView
+    private lateinit var playPauseBtn: ImageView
     private lateinit var qualityChip: TextView
     private lateinit var aspectChip: TextView
     private lateinit var subChip: TextView
@@ -294,7 +298,7 @@ class OndaVideoActivity : Activity() {
                 if (playbackState == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
             if (playbackState == Player.STATE_ENDED) {
                 videoCompleted = true
-                playPauseBtn.text = "↻"
+                playPauseBtn.setImageDrawable(OndaVideoIcons.replay())
                 setHudVisible(true)
             }
             updatePlayPauseGlyph()
@@ -551,14 +555,14 @@ class OndaVideoActivity : Activity() {
             )
         }
 
-        // Top Bar
+        // Top Bar (Modern YouTube-grade glassmorphic header)
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(12), dp(14), dp(14), dp(16))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.argb(200, 0, 0, 0), Color.TRANSPARENT),
+                intArrayOf(Color.argb(215, 5, 7, 10), Color.TRANSPARENT),
             )
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -566,39 +570,70 @@ class OndaVideoActivity : Activity() {
                 Gravity.TOP,
             )
         }
-        val backBtn = makeIconTextBtn("‹", 24f) { finishWithResult(switchToAudio = false) }
+        val backBtn = makeVectorCircleBtn(OndaVideoIcons.chevronDown(), 40, 10, false) {
+            finishWithResult(switchToAudio = false)
+        }
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(8)
-                marginEnd = dp(8)
+                marginStart = dp(10)
+                marginEnd = dp(10)
             }
         }
         titleView = TextView(this).apply {
             text = titleText
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         subtitleMetaView = TextView(this).apply {
             text = channelText
-            setTextColor(Color.argb(190, 255, 255, 255))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(Color.argb(195, 220, 228, 238))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         titleCol.addView(titleView)
         titleCol.addView(subtitleMetaView)
 
-        val audioToggleChip = makePillChip("♫ Audio") { finishWithResult(switchToAudio = true) }
-        val pipBtn = makePillChip("PiP") { enterPipMode() }
-        val moreBtn = makePillChip("⋮") { showMoreMenu() }
+        // Connected Audio | Video pill switcher (matches inline NowPlayingSheet!)
+        val modeSwitcher = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = roundedBg(Color.argb(170, 18, 22, 30), 22f, Color.argb(48, 255, 255, 255))
+        }
+        val audioSeg = TextView(this).apply {
+            text = "Audio"
+            setTextColor(Color.argb(215, 235, 240, 248))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(dp(11), dp(5), dp(11), dp(5))
+            setOnClickListener { finishWithResult(switchToAudio = true) }
+        }
+        val videoSeg = TextView(this).apply {
+            text = "Video"
+            setTextColor(0xFF0B1014.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(dp(11), dp(5), dp(11), dp(5))
+            background = roundedBg(0xFF7CF0D6.toInt(), 18f)
+        }
+        modeSwitcher.addView(audioSeg)
+        modeSwitcher.addView(videoSeg)
+
+        val pipBtn = makeVectorCircleBtn(OndaVideoIcons.pip(), 38, 9, true) {
+            enterPipMode()
+        }
+        val moreBtn = makeVectorCircleBtn(OndaVideoIcons.settings(), 38, 9, true) {
+            showMoreMenu()
+        }
 
         topBar.addView(backBtn)
         topBar.addView(titleCol)
-        topBar.addView(audioToggleChip)
+        topBar.addView(modeSwitcher)
         topBar.addView(space(dp(6)))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             topBar.addView(pipBtn)
@@ -607,7 +642,7 @@ class OndaVideoActivity : Activity() {
         topBar.addView(moreBtn)
         hudOverlay.addView(topBar)
 
-        // Center transport controls
+        // Center transport controls (sleek translucent vector circles)
         val centerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -617,19 +652,19 @@ class OndaVideoActivity : Activity() {
                 Gravity.CENTER,
             )
         }
-        val rewindBtn = makeCircleBtn("-${skipSeconds}", 50, 13f) {
+        val rewindBtn = makeSkipControl(forward = false, seconds = skipSeconds) {
             seekRelative(-skipSeconds * 1000L)
         }
-        playPauseBtn = makeCircleBtn("❚❚", 64, 22f) {
+        playPauseBtn = makeVectorCircleBtn(OndaVideoIcons.pause(), 68, 16, true, fillAlpha = 185) {
             togglePlayPause()
         }
-        val forwardBtn = makeCircleBtn("+${skipSeconds}", 50, 13f) {
+        val forwardBtn = makeSkipControl(forward = true, seconds = skipSeconds) {
             seekRelative(skipSeconds * 1000L)
         }
         centerRow.addView(rewindBtn)
-        centerRow.addView(space(dp(26)))
+        centerRow.addView(space(dp(28)))
         centerRow.addView(playPauseBtn)
-        centerRow.addView(space(dp(26)))
+        centerRow.addView(space(dp(28)))
         centerRow.addView(forwardBtn)
         hudOverlay.addView(centerRow)
 
@@ -699,7 +734,7 @@ class OndaVideoActivity : Activity() {
         speedChip = makePillChip(formatSpeed(playbackSpeed)) { showSpeedPicker() }
         aspectChip = makePillChip(aspectMode.label) { cycleAspectMode() }
         abChip = makePillChip("A–B") { cycleAbLoop() }
-        val rotateChip = makePillChip("↻") { toggleRotationLock() }
+        val rotateChip = makePillChip("Rotate") { toggleRotationLock() }
 
         chipRow.addView(qualityChip)
         chipRow.addView(space(dp(6)))
@@ -817,7 +852,7 @@ class OndaVideoActivity : Activity() {
                         val lp = window.attributes
                         lp.screenBrightness = next
                         window.attributes = lp
-                        showGesturePill("☀ ${(next * 100).toInt()}%", autoHideMs = 0L)
+                        showGesturePill("Brightness ${(next * 100).toInt()}%", autoHideMs = 0L)
                     }
 
                     GESTURE_VOLUME -> {
@@ -827,7 +862,7 @@ class OndaVideoActivity : Activity() {
                         val next = (gestureStartVolume + delta).toInt().coerceIn(0, maxVol)
                         am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
                         val pct = (next * 100) / maxVol
-                        showGesturePill("🔊 $pct%", autoHideMs = 0L)
+                        showGesturePill("Volume $pct%", autoHideMs = 0L)
                     }
 
                     GESTURE_SEEK -> {
@@ -1228,70 +1263,208 @@ class OndaVideoActivity : Activity() {
         }
     }
 
-    private fun showQualityPicker() {
-        val options = mutableListOf<Pair<String, VideoOption?>>()
-        options.add("Auto (${if (isOnUnmeteredWifi()) "Wi-Fi ${wifiMaxHeight}p" else "Data ${cellularMaxHeight}p"})" to null)
-        videoOptions.forEach { opt ->
-            val tag = "${opt.height}p${if (opt.fps > 30) "${opt.fps}" else ""} · ${opt.codec.uppercase(Locale.US)}"
-            val mark = if (!qualityModeAuto && opt == selectedVideoOption) " ✓" else ""
-            options.add("$tag$mark" to opt)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Quality & Codec")
-            .setItems(options.map { it.first }.toTypedArray()) { _, idx ->
-                val pos = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
-                val chosen = options[idx].second
-                if (chosen == null) {
-                    qualityModeAuto = true
-                    selectedVideoOption = pickAutoVideoOption()
-                    qualityChip.text = "Auto · ${selectedVideoOption?.height ?: 0}p"
-                } else {
-                    qualityModeAuto = false
-                    selectedVideoOption = chosen
-                    qualityChip.text = "${chosen.height}p ${chosen.codec.uppercase(Locale.US)}"
-                }
-                failedFallbackCount = 0
-                playCurrentSelection(pos)
+    private fun showModernSheet(
+        title: String,
+        rows: List<Triple<String, String?, Boolean>>,
+        onPick: (Int) -> Unit,
+    ) {
+        val dialog = Dialog(this)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            attributes = attributes?.apply {
+                width = ViewGroup.LayoutParams.MATCH_PARENT
+                height = ViewGroup.LayoutParams.WRAP_CONTENT
             }
-            .show()
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(22))
+            background = GradientDrawable().apply {
+                setColor(0xFF14181F.toInt())
+                cornerRadii = floatArrayOf(
+                    dp(28).toFloat(), dp(28).toFloat(),
+                    dp(28).toFloat(), dp(28).toFloat(),
+                    0f, 0f, 0f, 0f,
+                )
+            }
+        }
+        // Drag handle
+        sheet.addView(
+            View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    bottomMargin = dp(14)
+                }
+                background = roundedBg(Color.argb(90, 255, 255, 255), 4f)
+            },
+        )
+        sheet.addView(
+            TextView(this).apply {
+                text = title
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setPadding(dp(6), 0, dp(6), dp(12))
+            },
+        )
+        val scroll = ScrollView(this)
+        val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        rows.forEachIndexed { idx, (label, subtitle, selected) ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(13), dp(14), dp(13))
+                background = if (selected) {
+                    roundedBg(Color.argb(38, 124, 240, 214), 16f, Color.argb(90, 124, 240, 214))
+                } else {
+                    roundedBg(Color.argb(14, 255, 255, 255), 16f)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    bottomMargin = dp(7)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    onPick(idx)
+                }
+            }
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            textCol.addView(
+                TextView(this).apply {
+                    text = label
+                    setTextColor(if (selected) 0xFF7CF0D6.toInt() else Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                    typeface = Typeface.create("sans-serif-medium", if (selected) Typeface.BOLD else Typeface.NORMAL)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                },
+            )
+            if (!subtitle.isNullOrBlank()) {
+                textCol.addView(
+                    TextView(this).apply {
+                        text = subtitle
+                        setTextColor(Color.argb(165, 210, 218, 228))
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    },
+                )
+            }
+            row.addView(textCol)
+            if (selected) {
+                row.addView(
+                    TextView(this).apply {
+                        text = "Active"
+                        setTextColor(0xFF0B1014.toInt())
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                        setPadding(dp(9), dp(3), dp(9), dp(3))
+                        background = roundedBg(0xFF7CF0D6.toInt(), 12f)
+                    },
+                )
+            }
+            listCol.addView(row)
+        }
+        scroll.addView(listCol)
+        sheet.addView(
+            scroll,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        dialog.setContentView(sheet)
+        dialog.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        dialog.show()
+    }
+
+    private fun showQualityPicker() {
+        val options = mutableListOf<Triple<String, String?, VideoOption?>>()
+        options.add(
+            Triple(
+                "Auto",
+                if (isOnUnmeteredWifi()) "Wi-Fi cap ${wifiMaxHeight}p" else "Data cap ${cellularMaxHeight}p",
+                null,
+            ),
+        )
+        videoOptions.forEach { opt ->
+            val fpsTag = if (opt.fps > 30) " · ${opt.fps}fps" else ""
+            options.add(
+                Triple(
+                    "${opt.height}p$fpsTag",
+                    "${opt.codec.uppercase(Locale.US)}${if (opt.bitrateKbps > 0) " · ${opt.bitrateKbps} kbps" else ""}",
+                    opt,
+                ),
+            )
+        }
+        val rows = options.map { (title, sub, opt) ->
+            Triple(title, sub, if (opt == null) qualityModeAuto else (!qualityModeAuto && opt == selectedVideoOption))
+        }
+        showModernSheet("Quality & Codec", rows) { idx ->
+            val pos = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+            val chosen = options[idx].third
+            if (chosen == null) {
+                qualityModeAuto = true
+                selectedVideoOption = pickAutoVideoOption()
+                qualityChip.text = "Auto · ${selectedVideoOption?.height ?: 0}p"
+            } else {
+                qualityModeAuto = false
+                selectedVideoOption = chosen
+                qualityChip.text = "${chosen.height}p ${chosen.codec.uppercase(Locale.US)}"
+            }
+            failedFallbackCount = 0
+            playCurrentSelection(pos)
+        }
     }
 
     private fun showSpeedPicker() {
         val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f)
-        val labels = speeds.map { "${formatSpeed(it)}${if (abs(it - playbackSpeed) < 0.01f) " ✓" else ""}" }
-            .toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Playback Speed")
-            .setItems(labels) { _, idx ->
-                playbackSpeed = speeds[idx]
-                player?.playbackParameters = PlaybackParameters(playbackSpeed)
-                speedChip.text = formatSpeed(playbackSpeed)
-            }
-            .show()
+        val rows = speeds.map { spd ->
+            Triple(formatSpeed(spd), if (abs(spd - 1.0f) < 0.01f) "Normal" else null, abs(spd - playbackSpeed) < 0.01f)
+        }
+        showModernSheet("Playback Speed", rows) { idx ->
+            playbackSpeed = speeds[idx]
+            player?.playbackParameters = PlaybackParameters(playbackSpeed)
+            speedChip.text = formatSpeed(playbackSpeed)
+        }
     }
 
     private fun showMoreMenu() {
-        val items = mutableListOf(
-            "Audio Track (${selectedAudioTrack?.label ?: "Original"})",
-            "Preamp Boost (+$preampDb dB)",
-            "Chapters (${chapters.size})",
-            "Sleep Timer (${if (sleepTimerDeadlineMs > 0L) "Active" else "Off"})",
-            "Subtitle Mode (${subtitleMode.label})",
-            "Aspect (${aspectMode.label})",
+        val sleepSummary = if (sleepTimerDeadlineMs > 0L) {
+            val minsLeft = ((sleepTimerDeadlineMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(1L)
+            "${minsLeft}m remaining"
+        } else {
+            "Off"
+        }
+        val rows = listOf(
+            Triple("Audio Track", selectedAudioTrack?.label ?: "Original", false),
+            Triple("Volume Boost", if (preampDb == 0) "Off (0 dB)" else "+$preampDb dB Preamp", preampDb > 0),
+            Triple("Chapters", if (chapters.isEmpty()) "None" else "${chapters.size} markers", chapters.isNotEmpty()),
+            Triple("Sleep Timer", sleepSummary, sleepTimerDeadlineMs > 0L),
+            Triple("Subtitles", subtitleMode.label, subtitleMode != SubtitleDisplay.OFF),
+            Triple("Aspect Ratio", aspectMode.label, aspectMode != AspectMode.FIT),
+            Triple("Switch to Audio", "Continue listening in background", false),
         )
-        AlertDialog.Builder(this)
-            .setTitle("Video Options")
-            .setItems(items.toTypedArray()) { _, idx ->
-                when (idx) {
-                    0 -> showAudioTrackPicker()
-                    1 -> showPreampPicker()
-                    2 -> showChaptersPicker()
-                    3 -> showSleepTimerPicker()
-                    4 -> cycleSubtitleMode()
-                    5 -> cycleAspectMode()
-                }
+        showModernSheet("Playback Options", rows) { idx ->
+            when (idx) {
+                0 -> showAudioTrackPicker()
+                1 -> showPreampPicker()
+                2 -> showChaptersPicker()
+                3 -> showSleepTimerPicker()
+                4 -> cycleSubtitleMode()
+                5 -> cycleAspectMode()
+                6 -> finishWithResult(switchToAudio = true)
             }
-            .show()
+        }
     }
 
     private fun showAudioTrackPicker() {
@@ -1299,32 +1472,28 @@ class OndaVideoActivity : Activity() {
             showGesturePill("Only one audio track", 1500L)
             return
         }
-        val labels = audioTracks.map {
-            "${it.label}${if (it.id == selectedAudioTrack?.id) " ✓" else ""}"
-        }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Audio Track")
-            .setItems(labels) { _, idx ->
-                selectedAudioTrack = audioTracks[idx]
-                preferredAudioTrackKey = audioTracks[idx].id
-                val pos = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
-                playCurrentSelection(pos)
-                showGesturePill(audioTracks[idx].label, 1400L)
-            }
-            .show()
+        val rows = audioTracks.map {
+            Triple(it.label, if (it.isOriginal) "Original creator audio" else it.language.uppercase(Locale.US), it.id == selectedAudioTrack?.id)
+        }
+        showModernSheet("Audio Track", rows) { idx ->
+            selectedAudioTrack = audioTracks[idx]
+            preferredAudioTrackKey = audioTracks[idx].id
+            val pos = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+            playCurrentSelection(pos)
+            showGesturePill(audioTracks[idx].label, 1400L)
+        }
     }
 
     private fun showPreampPicker() {
         val dbs = listOf(0, 3, 6, 9)
-        val labels = dbs.map { if (it == 0) "Off (0 dB)" else "+$it dB" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Volume Boost (Preamp)")
-            .setItems(labels) { _, idx ->
-                preampDb = dbs[idx]
-                applyPreampGain()
-                showGesturePill(if (preampDb == 0) "Boost Off" else "+$preampDb dB Boost", 1200L)
-            }
-            .show()
+        val rows = dbs.map { db ->
+            Triple(if (db == 0) "Off" else "+$db dB", if (db == 0) "Standard loudness" else "Hardware LoudnessEnhancer", db == preampDb)
+        }
+        showModernSheet("Volume Boost (Preamp)", rows) { idx ->
+            preampDb = dbs[idx]
+            applyPreampGain()
+            showGesturePill(if (preampDb == 0) "Boost Off" else "+$preampDb dB Boost", 1200L)
+        }
     }
 
     private fun showChaptersPicker() {
@@ -1332,26 +1501,36 @@ class OndaVideoActivity : Activity() {
             showGesturePill("No chapters for this video", 1500L)
             return
         }
-        val labels = chapters.map { "${formatDuration(it.startMs)}  ${it.title}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Chapters")
-            .setItems(labels) { _, idx ->
-                player?.seekTo(chapters[idx].startMs)
-            }
-            .show()
+        val pos = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val currentIdx = chapters.indexOfLast { it.startMs <= pos }
+        val rows = chapters.mapIndexed { i, ch ->
+            Triple(ch.title, formatDuration(ch.startMs), i == currentIdx)
+        }
+        showModernSheet("Chapters", rows) { idx ->
+            player?.seekTo(chapters[idx].startMs)
+        }
     }
 
     private fun showSleepTimerPicker() {
         val mins = listOf(0, 15, 30, 45, 60)
-        val labels = mins.map { if (it == 0) "Off" else "$it minutes" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Sleep Timer")
-            .setItems(labels) { _, idx ->
-                val m = mins[idx]
-                sleepTimerDeadlineMs = if (m == 0) 0L else System.currentTimeMillis() + m * 60_000L
-                showGesturePill(if (m == 0) "Sleep Timer Off" else "Sleep in ${m}m", 1500L)
-            }
-            .show()
+        val sheetTitle = if (sleepTimerDeadlineMs > 0L) {
+            val minsLeft = ((sleepTimerDeadlineMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(1L)
+            "Sleep Timer · ${minsLeft}m left"
+        } else {
+            "Sleep Timer"
+        }
+        val rows = mins.map { m ->
+            Triple(
+                if (m == 0) "Off" else "$m minutes",
+                if (m == 0 && sleepTimerDeadlineMs > 0L) "Cancel active timer" else null,
+                m == 0 && sleepTimerDeadlineMs == 0L,
+            )
+        }
+        showModernSheet(sheetTitle, rows) { idx ->
+            val m = mins[idx]
+            sleepTimerDeadlineMs = if (m == 0) 0L else System.currentTimeMillis() + m * 60_000L
+            showGesturePill(if (m == 0) "Sleep Timer Off" else "Sleep in ${m}m", 1500L)
+        }
     }
 
     private fun cycleSubtitleMode() {
@@ -1480,7 +1659,9 @@ class OndaVideoActivity : Activity() {
     private fun updatePlayPauseGlyph() {
         val p = player ?: return
         if (p.playbackState != Player.STATE_ENDED) {
-            playPauseBtn.text = if (p.isPlaying) "❚❚" else "▶"
+            playPauseBtn.setImageDrawable(
+                if (p.isPlaying) OndaVideoIcons.pause() else OndaVideoIcons.play(),
+            )
         }
     }
 
@@ -1672,35 +1853,73 @@ class OndaVideoActivity : Activity() {
             }
         }
 
-    private fun makeIconTextBtn(label: String, sp: Float, onClick: () -> Unit): TextView =
-        TextView(this).apply {
-            text = label
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
-            gravity = Gravity.CENTER
-            minWidth = dp(40)
-            minHeight = dp(40)
-            setOnClickListener { onClick() }
+    private fun makeVectorCircleBtn(
+        icon: Drawable,
+        sizeDp: Int,
+        padDp: Int,
+        outlined: Boolean,
+        fillAlpha: Int = 140,
+        onClick: () -> Unit,
+    ): ImageView = ImageView(this).apply {
+        setImageDrawable(icon)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(dp(padDp), dp(padDp), dp(padDp), dp(padDp))
+        layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.argb(fillAlpha, 14, 18, 26))
+            if (outlined) setStroke(dp(1), Color.argb(72, 255, 255, 255))
         }
+        setOnClickListener {
+            onClick()
+            scheduleHudAutoHide()
+        }
+    }
 
-    private fun makeCircleBtn(label: String, sizeDp: Int, textSp: Float, onClick: () -> Unit): TextView =
-        TextView(this).apply {
-            text = label
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.argb(150, 14, 18, 24))
-                setStroke(dp(1), Color.argb(80, 255, 255, 255))
-            }
-            setOnClickListener {
-                onClick()
-                scheduleHudAutoHide()
-            }
+    private fun makeSkipControl(
+        forward: Boolean,
+        seconds: Int,
+        onClick: () -> Unit,
+    ): FrameLayout = FrameLayout(this).apply {
+        val size = dp(52)
+        layoutParams = LinearLayout.LayoutParams(size, size)
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.argb(128, 14, 18, 26))
+            setStroke(dp(1), Color.argb(56, 255, 255, 255))
         }
+        addView(
+            ImageView(this@OndaVideoActivity).apply {
+                setImageDrawable(OndaVideoIcons.seekSkip(forward = forward))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            },
+        )
+        addView(
+            TextView(this@OndaVideoActivity).apply {
+                text = "$seconds"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                fontFeatureSettings = "tnum"
+                gravity = Gravity.CENTER
+                setPadding(0, dp(2), 0, 0)
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER,
+                )
+            },
+        )
+        setOnClickListener {
+            onClick()
+            scheduleHudAutoHide()
+        }
+    }
 
     private fun roundedBg(fill: Int, radiusDp: Float, stroke: Int = 0): GradientDrawable =
         GradientDrawable().apply {
@@ -1830,9 +2049,14 @@ class OndaVideoActivity : Activity() {
                     canvas.drawRect(cx - 1.5f, top - 1f, cx + 1.5f, bottom + 1f, tickPaint)
                 }
 
-                // Thumb
+                // Thumb with subtle drag halo
                 val thumbX = left + barW * frac
-                val thumbR = resources.displayMetrics.density * if (dragging) 8f else 6f
+                val density = resources.displayMetrics.density
+                if (dragging) {
+                    segmentPaint.color = Color.argb(72, 124, 240, 214)
+                    canvas.drawCircle(thumbX, centerY, density * 13f, segmentPaint)
+                }
+                val thumbR = density * if (dragging) 7.5f else 5.5f
                 canvas.drawCircle(thumbX, centerY, thumbR, thumbPaint)
             }
         }

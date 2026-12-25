@@ -243,6 +243,12 @@ class MainActivity : FlutterActivity() {
         audioEngine = NativeAudioEngine(this)
         downloadEngine = NativeDownloadEngine(this, youtubeEngine)
         subtitleEngine = OndaEngineRegistry.subtitleEngine(this)
+        val inlineVideoEngine = OndaEngineRegistry.inlineVideoEngine(this)
+
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            com.onda.onda.engine.OndaInlineVideoEngine.VIEW_TYPE,
+            com.onda.onda.engine.OndaInlineVideoEngine.ViewFactory(inlineVideoEngine),
+        )
 
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
@@ -708,6 +714,11 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "cancelModel" -> {
+                    val langCode = call.argument<String>("langCode") ?: "ar"
+                    reply.success(subtitleEngine.cancelModelDownload(langCode))
+                }
+
                 "saveAiKey" -> {
                     val apiKey = call.argument<String>("apiKey") ?: ""
                     reply.success(SecureKeyStore.saveApiKey(this, apiKey))
@@ -829,6 +840,86 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        // 8. Inline Media3 Video (plays inside NowPlayingSheet thumbnail slot!)
+        MethodChannel(messenger, CHANNEL_INLINE_VIDEO).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "start" -> {
+                    inlineVideoEngine.start(
+                        videoId = call.argument<String>("videoId") ?: "",
+                        isLocal = call.argument<Boolean>("isLocal") ?: false,
+                        localPath = call.argument<String>("localPath"),
+                        positionMs = (call.argument<Number>("positionMs") ?: 0L).toLong(),
+                        speed = (call.argument<Number>("speed") ?: 1.0).toFloat(),
+                        preampDb = (call.argument<Number>("preampDb") ?: 0).toInt(),
+                        audioTrackKey = call.argument<String>("audioTrackKey") ?: "",
+                        wifiCap = (call.argument<Number>("wifiMaxHeight") ?: 720).toInt(),
+                        cellularCap = (call.argument<Number>("cellularMaxHeight") ?: 360).toInt(),
+                        codec = call.argument<String>("preferCodec") ?: "auto",
+                        sponsorBlockJson = call.argument<String>("sponsorBlockJson") ?: "{}",
+                    )
+                    result.success(true)
+                }
+
+                "pause" -> {
+                    inlineVideoEngine.pause()
+                    result.success(true)
+                }
+
+                "resume" -> {
+                    inlineVideoEngine.resume()
+                    result.success(true)
+                }
+
+                "seekTo" -> {
+                    inlineVideoEngine.seekTo((call.argument<Number>("positionMs") ?: 0L).toLong())
+                    result.success(true)
+                }
+
+                "setSpeed" -> {
+                    inlineVideoEngine.setSpeed((call.argument<Number>("speed") ?: 1.0).toFloat())
+                    result.success(true)
+                }
+
+                "setPreampDb" -> {
+                    inlineVideoEngine.setPreampDb((call.argument<Number>("preampDb") ?: 0).toInt())
+                    result.success(true)
+                }
+
+                "selectQuality" -> {
+                    inlineVideoEngine.selectQuality(
+                        height = (call.argument<Number>("height") ?: 0).toInt(),
+                        codec = call.argument<String>("codec"),
+                    )
+                    result.success(true)
+                }
+
+                "skipSponsor" -> {
+                    inlineVideoEngine.skipSponsorSegment(
+                        segmentId = call.argument<String>("id") ?: "",
+                        endMs = (call.argument<Number>("endMs") ?: 0L).toLong(),
+                    )
+                    result.success(true)
+                }
+
+                "stop" -> {
+                    val lastPos = inlineVideoEngine.stopAndRelease()
+                    result.success(lastPos)
+                }
+
+                "positionMs" -> {
+                    result.success(inlineVideoEngine.getCurrentPositionMs())
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+
+        EventChannel(messenger, CHANNEL_INLINE_VIDEO_EVENTS)
+            .setStreamHandler(inlineVideoEngine)
+
+        EventChannel(messenger, CHANNEL_SUBTITLE_MODEL_EVENTS)
+            .setStreamHandler(subtitleEngine.modelProgressHandler)
     }
 
     override fun onDestroy() {
@@ -839,6 +930,9 @@ class MainActivity : FlutterActivity() {
         pendingFolderResult = null
         pendingVideoResult = null
         intentEventSink = null
+        if (!isChangingConfigurations) {
+            OndaEngineRegistry.releaseInlineVideo()
+        }
         if (::audioEngine.isInitialized) audioEngine.release()
         if (::downloadEngine.isInitialized) downloadEngine.release()
         super.onDestroy()
@@ -858,8 +952,11 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL_DOWNLOAD_EVENTS = "com.onda.app/download_events"
         private const val CHANNEL_STORAGE = "com.onda.app/storage"
         private const val CHANNEL_SUBTITLES = "com.onda.app/subtitles"
+        private const val CHANNEL_SUBTITLE_MODEL_EVENTS = "com.onda.app/subtitle_model_events"
         private const val CHANNEL_INTENTS = "com.onda.app/intents"
         private const val CHANNEL_INTENT_EVENTS = "com.onda.app/intent_events"
         private const val CHANNEL_VIDEO = "com.onda.app/video"
+        private const val CHANNEL_INLINE_VIDEO = "com.onda.app/inline_video_ctrl"
+        private const val CHANNEL_INLINE_VIDEO_EVENTS = "com.onda.app/inline_video_events"
     }
 }
