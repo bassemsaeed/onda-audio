@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../settings/presentation/providers/settings_provider.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
 import '../widgets/mini_player_bar.dart';
@@ -24,6 +25,7 @@ class ShellScreen extends ConsumerStatefulWidget {
 
 class _ShellScreenState extends ConsumerState<ShellScreen> {
   StreamSubscription<String>? _intentSub;
+  bool _checkedAutoBackup = false;
 
   @override
   void initState() {
@@ -38,7 +40,40 @@ class _ShellScreenState extends ConsumerState<ShellScreen> {
       if (initial != null && initial.isNotEmpty) {
         await _handleIncomingUrl(initial);
       }
+      await _checkFreshInstallAutoBackup();
     });
+  }
+
+  Future<void> _checkFreshInstallAutoBackup() async {
+    if (_checkedAutoBackup) return;
+    _checkedAutoBackup = true;
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    if (!mounted) return;
+    final settingsNotifier = ref.read(settingsProvider.notifier);
+    if (!settingsNotifier.isFreshInstallEmpty()) return;
+    final hasBackup = await settingsNotifier.hasAutoBackupOnDisk();
+    if (!mounted || !hasBackup || !settingsNotifier.isFreshInstallEmpty()) {
+      return;
+    }
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 9),
+        content: const Text('Backup found in Downloads/Onda/backups'),
+        action: SnackBarAction(
+          label: 'Restore',
+          onPressed: () async {
+            try {
+              final count = await settingsNotifier.restoreLatestAutoBackup();
+              if (!mounted || count == null) return;
+              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                SnackBar(content: Text('Restored backup ($count lists)')),
+              );
+            } catch (_) {}
+          },
+        ),
+      ),
+    );
   }
 
   @override

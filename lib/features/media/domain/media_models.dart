@@ -368,6 +368,7 @@ class AudioBookmark {
     required this.trackId,
     required this.position,
     required this.label,
+    this.note = '',
     this.track,
   });
 
@@ -375,13 +376,29 @@ class AudioBookmark {
   final String trackId;
   final Duration position;
   final String label;
+  final String note;
   final MediaItem? track;
+
+  AudioBookmark copyWith({
+    String? label,
+    String? note,
+  }) {
+    return AudioBookmark(
+      id: id,
+      trackId: trackId,
+      position: position,
+      label: label ?? this.label,
+      note: note ?? this.note,
+      track: track,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'trackId': trackId,
         'positionMs': position.inMilliseconds,
         'label': label,
+        if (note.isNotEmpty) 'note': note,
         if (track != null) 'track': track!.toJson(),
       };
 
@@ -394,6 +411,7 @@ class AudioBookmark {
         milliseconds: (json['positionMs'] as num?)?.toInt() ?? 0,
       ),
       label: (json['label'] as String?) ?? 'Moment',
+      note: (json['note'] as String?) ?? '',
       track: rawTrack is Map<String, dynamic>
           ? MediaItem.fromJson(rawTrack)
           : null,
@@ -592,27 +610,49 @@ final class DownloadActive extends DownloadStatus {
     required this.downloadedBytes,
     required this.totalBytes,
     required this.speedBytesPerSec,
+    this.progressPercent,
+    this.phaseLabel,
+    this.isMuxing = false,
   });
 
   final int downloadedBytes;
   final int totalBytes;
   final int speedBytesPerSec;
+  final int? progressPercent;
+  final String? phaseLabel;
+  final bool isMuxing;
 
-  double get progress =>
-      totalBytes > 0 ? (downloadedBytes / totalBytes).clamp(0.0, 1.0) : 0.0;
+  double get progress {
+    final pct = progressPercent;
+    if (pct != null && pct >= 0) {
+      return (pct / 100.0).clamp(0.0, 0.99);
+    }
+    return totalBytes > 0
+        ? (downloadedBytes / totalBytes).clamp(0.0, 0.99)
+        : 0.0;
+  }
 }
 
 final class DownloadPaused extends DownloadStatus {
   const DownloadPaused({
     required this.downloadedBytes,
     required this.totalBytes,
+    this.progressPercent,
   });
 
   final int downloadedBytes;
   final int totalBytes;
+  final int? progressPercent;
 
-  double get progress =>
-      totalBytes > 0 ? (downloadedBytes / totalBytes).clamp(0.0, 1.0) : 0.0;
+  double get progress {
+    final pct = progressPercent;
+    if (pct != null && pct >= 0) {
+      return (pct / 100.0).clamp(0.0, 0.99);
+    }
+    return totalBytes > 0
+        ? (downloadedBytes / totalBytes).clamp(0.0, 0.99)
+        : 0.0;
+  }
 }
 
 final class DownloadCompleted extends DownloadStatus {
@@ -628,12 +668,30 @@ final class DownloadCompleted extends DownloadStatus {
 }
 
 final class DownloadFailed extends DownloadStatus {
-  const DownloadFailed(this.message, {this.totalBytes = 0});
+  const DownloadFailed(
+    this.message, {
+    this.downloadedBytes = 0,
+    this.totalBytes = 0,
+    this.progressPercent,
+  });
+
   final String message;
+  final int downloadedBytes;
   final int totalBytes;
+  final int? progressPercent;
+
+  double get progress {
+    final pct = progressPercent;
+    if (pct != null && pct >= 0) {
+      return (pct / 100.0).clamp(0.0, 0.99);
+    }
+    return totalBytes > 0
+        ? (downloadedBytes / totalBytes).clamp(0.0, 0.99)
+        : 0.0;
+  }
 }
 
-/// Represents a downloaded or actively downloading item in the Vault.
+/// Represents a downloaded, paused, failed, queued, or actively downloading item in the Vault.
 @immutable
 class DownloadTask {
   const DownloadTask({
@@ -684,36 +742,78 @@ class DownloadTask {
     );
   }
 
-  Map<String, dynamic>? toCompletedJson() {
-    if (status case DownloadCompleted(
-      :final localPath,
-      :final totalBytes,
-      :final completedAt,
-    )) {
-      return {
-        'id': id,
-        'item': item.toJson(),
-        'format': format.name,
-        'contentType': contentType.name,
-        'qualityLabel': qualityLabel,
-        'streamUrl': streamUrl,
-        'fileName': fileName,
-        'folderName': folderName,
-        'localPath': localPath,
-        'totalBytes': totalBytes,
-        'completedAt': completedAt.toIso8601String(),
-      };
+  /// Serializes ALL download states so unfinished downloads survive app quit/restart!
+  Map<String, dynamic> toJson() {
+    final base = <String, dynamic>{
+      'id': id,
+      'item': item.toJson(),
+      'format': format.name,
+      'contentType': contentType.name,
+      'qualityLabel': qualityLabel,
+      'streamUrl': streamUrl,
+      'fileName': fileName,
+      if (folderName != null) 'folderName': folderName,
+      if (resolution.isNotEmpty) 'resolution': resolution,
+      if (bitrateKbps > 0) 'bitrateKbps': bitrateKbps,
+      if (muxAudioUrl.isNotEmpty) 'muxAudioUrl': muxAudioUrl,
+    };
+
+    switch (status) {
+      case DownloadCompleted(:final localPath, :final totalBytes, :final completedAt):
+        base['status'] = 'completed';
+        base['localPath'] = localPath;
+        base['totalBytes'] = totalBytes;
+        base['completedAt'] = completedAt.toIso8601String();
+      case DownloadPaused(:final downloadedBytes, :final totalBytes, :final progressPercent):
+        base['status'] = 'paused';
+        base['downloadedBytes'] = downloadedBytes;
+        base['totalBytes'] = totalBytes;
+        if (progressPercent != null) base['progressPercent'] = progressPercent;
+      case DownloadActive(:final downloadedBytes, :final totalBytes, :final progressPercent):
+        // Persist in-flight jobs as paused so relaunching resumes honestly without phantom spinners.
+        base['status'] = 'paused';
+        base['downloadedBytes'] = downloadedBytes;
+        base['totalBytes'] = totalBytes;
+        if (progressPercent != null) base['progressPercent'] = progressPercent;
+      case DownloadQueued():
+        base['status'] = 'paused';
+        base['downloadedBytes'] = 0;
+        base['totalBytes'] = 0;
+      case DownloadFailed(:final message, :final downloadedBytes, :final totalBytes, :final progressPercent):
+        base['status'] = 'failed';
+        base['error'] = message;
+        base['downloadedBytes'] = downloadedBytes;
+        base['totalBytes'] = totalBytes;
+        if (progressPercent != null) base['progressPercent'] = progressPercent;
     }
-    return null;
+    return base;
   }
 
-  static DownloadTask? fromCompletedJson(Map<String, dynamic> json) {
+  static DownloadTask? fromJson(Map<String, dynamic> json) {
     final rawItem = json['item'];
     if (rawItem is! Map<String, dynamic>) return null;
-    final completedAt = DateTime.tryParse(
-          (json['completedAt'] as String?) ?? '',
-        ) ??
-        DateTime.now();
+    final statusName = (json['status'] as String?) ?? 'completed';
+    final DownloadStatus status = switch (statusName) {
+      'completed' => DownloadCompleted(
+          localPath: (json['localPath'] as String?) ?? '',
+          totalBytes: (json['totalBytes'] as num?)?.toInt() ?? 0,
+          completedAt: DateTime.tryParse(
+                (json['completedAt'] as String?) ?? '',
+              ) ??
+              DateTime.now(),
+        ),
+      'failed' => DownloadFailed(
+          (json['error'] as String?) ?? 'Download failed',
+          downloadedBytes: (json['downloadedBytes'] as num?)?.toInt() ?? 0,
+          totalBytes: (json['totalBytes'] as num?)?.toInt() ?? 0,
+          progressPercent: (json['progressPercent'] as num?)?.toInt(),
+        ),
+      _ => DownloadPaused(
+          downloadedBytes: (json['downloadedBytes'] as num?)?.toInt() ?? 0,
+          totalBytes: (json['totalBytes'] as num?)?.toInt() ?? 0,
+          progressPercent: (json['progressPercent'] as num?)?.toInt(),
+        ),
+    };
     return DownloadTask(
       id: (json['id'] as String?) ?? '',
       item: MediaItem.fromJson(rawItem),
@@ -723,11 +823,117 @@ class DownloadTask {
       streamUrl: (json['streamUrl'] as String?) ?? '',
       fileName: (json['fileName'] as String?) ?? '',
       folderName: json['folderName'] as String?,
-      status: DownloadCompleted(
-        localPath: (json['localPath'] as String?) ?? '',
-        totalBytes: (json['totalBytes'] as num?)?.toInt() ?? 0,
-        completedAt: completedAt,
-      ),
+      resolution: (json['resolution'] as String?) ?? '',
+      bitrateKbps: (json['bitrateKbps'] as num?)?.toInt() ?? 0,
+      muxAudioUrl: (json['muxAudioUrl'] as String?) ?? '',
+      status: status,
+    );
+  }
+
+  Map<String, dynamic>? toCompletedJson() {
+    if (status is DownloadCompleted) return toJson();
+    return null;
+  }
+
+  static DownloadTask? fromCompletedJson(Map<String, dynamic> json) {
+    final normalized = Map<String, dynamic>.from(json)
+      ..putIfAbsent('status', () => 'completed');
+    return fromJson(normalized);
+  }
+}
+
+/// Persisted playback session restored silently (paused) on cold start.
+@immutable
+class PlaybackSession {
+  const PlaybackSession({
+    required this.queue,
+    required this.queueIndex,
+    required this.positionSeconds,
+    this.chapters = const [],
+    this.savedAt,
+  });
+
+  final List<MediaItem> queue;
+  final int queueIndex;
+  final int positionSeconds;
+  final List<MediaChapter> chapters;
+  final DateTime? savedAt;
+
+  MediaItem? get currentItem =>
+      (queueIndex >= 0 && queueIndex < queue.length) ? queue[queueIndex] : null;
+
+  Map<String, dynamic> toJson() => {
+        'queue': queue.take(80).map((i) => i.toJson()).toList(growable: false),
+        'queueIndex': queueIndex,
+        'positionSeconds': positionSeconds,
+        if (chapters.isNotEmpty)
+          'chapters': chapters
+              .map((c) => {
+                    'title': c.title,
+                    'startSeconds': c.startSeconds,
+                  })
+              .toList(growable: false),
+        'savedAt': (savedAt ?? DateTime.now()).toIso8601String(),
+      };
+
+  static PlaybackSession? fromJson(Map<String, dynamic> json) {
+    try {
+      final rawQueue = json['queue'];
+      if (rawQueue is! List<dynamic> || rawQueue.isEmpty) return null;
+      final queue = rawQueue
+          .whereType<Map<String, dynamic>>()
+          .map(MediaItem.fromJson)
+          .where((i) => i.id.isNotEmpty)
+          .toList(growable: false);
+      if (queue.isEmpty) return null;
+      final idx = ((json['queueIndex'] as num?)?.toInt() ?? 0)
+          .clamp(0, queue.length - 1);
+      final posSec = ((json['positionSeconds'] as num?)?.toInt() ?? 0)
+          .clamp(0, 60 * 60 * 48);
+      final rawChapters = json['chapters'];
+      final chapters = rawChapters is List<dynamic>
+          ? rawChapters
+              .whereType<Map<Object?, Object?>>()
+              .map(MediaChapter.fromNativeMap)
+              .toList(growable: false)
+          : const <MediaChapter>[];
+      return PlaybackSession(
+        queue: queue,
+        queueIndex: idx,
+        positionSeconds: posSec,
+        chapters: chapters,
+        savedAt: DateTime.tryParse((json['savedAt'] as String?) ?? ''),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// Returned by native [OndaVideoActivity] when handing playback back to Flutter.
+@immutable
+class VideoPlayerResult {
+  const VideoPlayerResult({
+    required this.positionMs,
+    required this.switchToAudio,
+    this.audioTrackKey,
+    this.speed = 1.0,
+    this.completed = false,
+  });
+
+  final int positionMs;
+  final bool switchToAudio;
+  final String? audioTrackKey;
+  final double speed;
+  final bool completed;
+
+  factory VideoPlayerResult.fromNativeMap(Map<Object?, Object?> map) {
+    return VideoPlayerResult(
+      positionMs: (map['positionMs'] as num?)?.toInt() ?? 0,
+      switchToAudio: (map['switchToAudio'] as bool?) ?? false,
+      audioTrackKey: map['audioTrackKey'] as String?,
+      speed: ((map['speed'] as num?)?.toDouble() ?? 1.0).clamp(0.5, 2.5),
+      completed: (map['completed'] as bool?) ?? false,
     );
   }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,10 +9,17 @@ import '../../../media/domain/subtitle_models.dart';
 import '../../../media/presentation/providers/media_providers.dart';
 import '../../domain/app_settings.dart';
 
-/// Persisted AppSettings notifier synced live to Kotlin downloader, Data Saver & Media3 EQ.
+/// Persisted AppSettings notifier synced live to Kotlin downloader, Data Saver,
+/// Media3 EQ, and automatic external JSON v2 backup mirror.
 class SettingsNotifier extends Notifier<AppSettings> {
+  Timer? _autoBackupTimer;
+
   @override
   AppSettings build() {
+    ref.onDispose(() {
+      _autoBackupTimer?.cancel();
+      _autoBackupTimer = null;
+    });
     _hydrate();
     return const AppSettings();
   }
@@ -42,6 +50,54 @@ class SettingsNotifier extends Notifier<AppSettings> {
     state = next;
     await ref.read(localStoreProvider).saveSettings(next);
     await _syncNative(next);
+    scheduleAutoBackup();
+  }
+
+  /// Debounced external JSON backup mirror written to
+  /// `<downloadDir>/backups/onda_auto_backup.json` so user data survives
+  /// uninstall/reinstall across ephemeral CI debug-signed APK updates.
+  void scheduleAutoBackup() {
+    if (!state.autoBackupEnabled) return;
+    _autoBackupTimer?.cancel();
+    _autoBackupTimer = Timer(const Duration(seconds: 2), () async {
+      if (!ref.mounted || !state.autoBackupEnabled) return;
+      try {
+        final hasMeaningfulData = ref.read(mediaListsProvider).isNotEmpty ||
+            ref.read(bookmarksProvider).isNotEmpty ||
+            ref.read(watchHistoryProvider).isNotEmpty ||
+            ref.read(followedChannelsProvider).isNotEmpty ||
+            ref.read(downloadsProvider).isNotEmpty;
+        if (!hasMeaningfulData) return;
+        final json = await buildBackupJsonAsync();
+        if (!ref.mounted) return;
+        await ref.read(nativeBridgeProvider).writeAutoBackup(json);
+      } catch (_) {}
+    });
+  }
+
+  Future<void> writeAutoBackupNow() async {
+    final json = await buildBackupJsonAsync();
+    if (!ref.mounted) return;
+    await ref.read(nativeBridgeProvider).writeAutoBackup(json);
+  }
+
+  Future<bool> hasAutoBackupOnDisk() async {
+    final raw = await ref.read(nativeBridgeProvider).readAutoBackup();
+    return raw != null && raw.trim().startsWith('{');
+  }
+
+  Future<int?> restoreLatestAutoBackup() async {
+    final raw = await ref.read(nativeBridgeProvider).readAutoBackup();
+    if (raw == null || raw.trim().isEmpty) return null;
+    return restoreFromBackupJson(raw);
+  }
+
+  bool isFreshInstallEmpty() {
+    return ref.read(mediaListsProvider).isEmpty &&
+        ref.read(bookmarksProvider).isEmpty &&
+        ref.read(watchHistoryProvider).isEmpty &&
+        ref.read(followedChannelsProvider).isEmpty &&
+        ref.read(downloadsProvider).isEmpty;
   }
 
   Future<void> setThemeMode(ThemeMode mode) =>
@@ -111,13 +167,52 @@ class SettingsNotifier extends Notifier<AppSettings> {
   Future<void> setMlKitWifiOnly(bool value) =>
       _update(state.copyWith(mlKitWifiOnly: value));
 
+  Future<void> setVideoWifiQuality(VideoQualityPref q) =>
+      _update(state.copyWith(videoWifiQuality: q));
+
+  Future<void> setVideoCellularQuality(VideoQualityPref q) =>
+      _update(state.copyWith(videoCellularQuality: q));
+
+  Future<void> setVideoPreferCodec(String codec) =>
+      _update(state.copyWith(videoPreferCodec: codec));
+
+  Future<void> setVideoSkipSeconds(int seconds) =>
+      _update(state.copyWith(videoSkipSeconds: seconds.clamp(5, 60)));
+
+  Future<void> setSubtitleFontSize(double size) =>
+      _update(state.copyWith(subtitleFontSize: size.clamp(12.0, 28.0)));
+
+  Future<void> setSubtitleBgOpacity(double opacity) =>
+      _update(state.copyWith(subtitleBgOpacity: opacity.clamp(0.0, 1.0)));
+
+  Future<void> setWifiOnlyAutoRetry(bool value) =>
+      _update(state.copyWith(wifiOnlyAutoRetry: value));
+
+  Future<void> setAutoBackupEnabled(bool value) =>
+      _update(state.copyWith(autoBackupEnabled: value));
+
+  Future<void> setSponsorBlockMode(String category, String mode) {
+    final nextMap = Map<String, String>.from(state.sponsorBlockCategories);
+    if (mode == 'off' || mode == 'prompt' || mode == 'autoSkip') {
+      nextMap[category] = mode;
+    }
+    return _update(
+      state.copyWith(sponsorBlockCategories: Map.unmodifiable(nextMap)),
+    );
+  }
+
   Future<void> replaceAll(AppSettings settings) => _update(settings);
 
-  /// Serializes all Lists, Bookmarks, History, Followed Channels, Recent Searches & Settings to JSON.
-  String buildBackupJson() {
+  /// Synchronous Schema v2 backup serializer (lists, bookmarks+notes, history,
+  /// followed channels, recent searches, downloads, settings).
+  String buildBackupJson({
+    Map<String, int>? resumePositions,
+    PlaybackSession? sessionState,
+  }) {
+    final allDownloads = ref.read(downloadsProvider);
     final payload = <String, dynamic>{
       'app': 'onda',
-      'schemaVersion': 1,
+      'schemaVersion': 2,
       'exportedAt': DateTime.now().toIso8601String(),
       'settings': state.toJson(),
       'lists': ref
@@ -137,11 +232,30 @@ class SettingsNotifier extends Notifier<AppSettings> {
           .map((ch) => ch.toJson())
           .toList(growable: false),
       'recentSearches': ref.read(recentSearchesProvider),
+      'downloads': allDownloads.map((t) => t.toJson()).toList(growable: false),
+      'completedDownloads': allDownloads
+          .map((t) => t.toCompletedJson())
+          .whereType<Map<String, dynamic>>()
+          .toList(growable: false),
+      'pendingDownloads': allDownloads
+          .where((t) => t.status is! DownloadCompleted)
+          .map((t) => t.toJson())
+          .toList(growable: false),
+      'resumePositions': ?resumePositions,
+      if (sessionState != null) 'sessionState': sessionState.toJson(),
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
   }
 
-  /// Restores Lists, Bookmarks, History, Followed Channels, Recent Searches & Settings from a JSON backup.
+  /// Complete Schema v2 backup including persisted resumePositions & sessionState.
+  Future<String> buildBackupJsonAsync() async {
+    final store = ref.read(localStoreProvider);
+    final resume = await store.loadResumePositions();
+    final session = await store.loadSession();
+    return buildBackupJson(resumePositions: resume, sessionState: session);
+  }
+
+  /// Restores Schema v1 or v2 JSON backups cleanly (non-destructive merge for lists/history/channels/downloads).
   /// Returns the count of imported lists.
   Future<int> restoreFromBackupJson(String rawJson) async {
     final decoded = jsonDecode(rawJson);
@@ -195,6 +309,62 @@ class SettingsNotifier extends Notifier<AppSettings> {
       ref.read(recentSearchesProvider.notifier).mergeTerms(terms);
     }
 
+    // Restore downloads (v2 'downloads' or legacy 'completedDownloads'/'pendingDownloads')
+    final parsedDownloads = <DownloadTask>[];
+    final rawAllDownloads = decoded['downloads'];
+    if (rawAllDownloads is List<dynamic>) {
+      parsedDownloads.addAll(
+        rawAllDownloads
+            .whereType<Map<String, dynamic>>()
+            .map(DownloadTask.fromJson)
+            .whereType<DownloadTask>(),
+      );
+    } else {
+      final rawCompleted = decoded['completedDownloads'];
+      if (rawCompleted is List<dynamic>) {
+        parsedDownloads.addAll(
+          rawCompleted
+              .whereType<Map<String, dynamic>>()
+              .map(DownloadTask.fromCompletedJson)
+              .whereType<DownloadTask>(),
+        );
+      }
+      final rawPending = decoded['pendingDownloads'];
+      if (rawPending is List<dynamic>) {
+        parsedDownloads.addAll(
+          rawPending
+              .whereType<Map<String, dynamic>>()
+              .map(DownloadTask.fromJson)
+              .whereType<DownloadTask>(),
+        );
+      }
+    }
+    if (parsedDownloads.isNotEmpty) {
+      ref.read(downloadsProvider.notifier).mergeRestoredDownloads(parsedDownloads);
+    }
+
+    // Restore resume positions
+    final rawResume = decoded['resumePositions'];
+    if (rawResume is Map<String, dynamic>) {
+      final store = ref.read(localStoreProvider);
+      final current = await store.loadResumePositions();
+      final merged = Map<String, int>.from(current);
+      rawResume.forEach((k, v) {
+        final sec = (v as num?)?.toInt();
+        if (sec != null && sec > 0) merged.putIfAbsent(k, () => sec);
+      });
+      await store.saveResumePositions(merged);
+    }
+
+    // Restore session paused if player is currently idle
+    final rawSession = decoded['sessionState'];
+    if (rawSession is Map<String, dynamic>) {
+      final session = PlaybackSession.fromJson(rawSession);
+      if (session != null) {
+        ref.read(audioPlayerProvider.notifier).restoreSessionSnapshot(session);
+      }
+    }
+
     final rawSettings = decoded['settings'];
     if (rawSettings is Map<String, dynamic>) {
       await replaceAll(AppSettings.fromJson(rawSettings));
@@ -204,6 +374,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
   }
 
   Future<void> resetAllAppData() async {
+    _autoBackupTimer?.cancel();
     await ref.read(localStoreProvider).clearAll();
     ref.read(mediaListsProvider.notifier).replaceAll(const []);
     ref.read(bookmarksProvider.notifier).replaceAll(const []);
@@ -220,7 +391,6 @@ final settingsProvider = NotifierProvider<SettingsNotifier, AppSettings>(
 );
 
 final storageTelemetryProvider = FutureProvider<StorageTelemetry>((ref) async {
-  // Re-fetch when download path, subfolder or cache size setting changes.
   ref.watch(settingsProvider.select((s) => s.customDownloadPath));
   ref.watch(settingsProvider.select((s) => s.autoSubfolders));
   ref.watch(settingsProvider.select((s) => s.streamCacheMb));

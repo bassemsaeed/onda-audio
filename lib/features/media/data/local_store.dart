@@ -179,23 +179,51 @@ class OndaLocalStore {
   Future<void> saveResumePositions(Map<String, int> positions) =>
       _persist('resumePositions', positions);
 
-  Future<List<DownloadTask>?> loadCompletedDownloads() async {
+  Future<List<DownloadTask>?> loadAllDownloads() async {
     await ensureLoaded();
-    final raw = _cache['completedDownloads'];
-    if (raw is! List<dynamic>) return null;
-    return raw
-        .whereType<Map<String, dynamic>>()
-        .map(DownloadTask.fromCompletedJson)
-        .whereType<DownloadTask>()
-        .toList(growable: false);
+    final raw = _cache['downloads'];
+    if (raw is List<dynamic>) {
+      return raw
+          .whereType<Map<String, dynamic>>()
+          .map(DownloadTask.fromJson)
+          .whereType<DownloadTask>()
+          .toList(growable: false);
+    }
+    // Seamless migration from v1.6.x 'completedDownloads' key.
+    final legacy = _cache['completedDownloads'];
+    if (legacy is List<dynamic>) {
+      return legacy
+          .whereType<Map<String, dynamic>>()
+          .map(DownloadTask.fromCompletedJson)
+          .whereType<DownloadTask>()
+          .toList(growable: false);
+    }
+    return null;
   }
 
-  Future<void> saveCompletedDownloads(List<DownloadTask> tasks) {
-    final serialized = tasks
-        .map((t) => t.toCompletedJson())
-        .whereType<Map<String, dynamic>>()
-        .toList(growable: false);
-    return _persist('completedDownloads', serialized);
+  Future<void> saveAllDownloads(List<DownloadTask> tasks) {
+    final serialized = tasks.map((t) => t.toJson()).toList(growable: false);
+    return _persist('downloads', serialized);
+  }
+
+  Future<List<DownloadTask>?> loadCompletedDownloads() => loadAllDownloads();
+
+  Future<void> saveCompletedDownloads(List<DownloadTask> tasks) =>
+      saveAllDownloads(tasks);
+
+  Future<PlaybackSession?> loadSession() async {
+    await ensureLoaded();
+    final raw = _cache['sessionState'];
+    if (raw is! Map<String, dynamic>) return null;
+    return PlaybackSession.fromJson(raw);
+  }
+
+  Future<void> saveSession(PlaybackSession? session) =>
+      _persist('sessionState', session?.toJson());
+
+  Future<Map<String, dynamic>> getFullSnapshot() async {
+    await ensureLoaded();
+    return Map<String, dynamic>.from(_cache);
   }
 
   Future<AppSettings?> loadSettings() async {

@@ -38,22 +38,22 @@ jobs:
         run: |
           cd build/app/outputs/flutter-apk
           ls -lh
-          cp app-arm64-v8a-release.apk onda-v1.6.1-arm64-v8a.apk
-          cp app-armeabi-v7a-release.apk onda-v1.6.1-armeabi-v7a.apk
-          cp app-x86_64-release.apk onda-v1.6.1-x86_64.apk
+          cp app-arm64-v8a-release.apk onda-v1.7.0-arm64-v8a.apk
+          cp app-armeabi-v7a-release.apk onda-v1.7.0-armeabi-v7a.apk
+          cp app-x86_64-release.apk onda-v1.7.0-x86_64.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.6.1 >/dev/null 2>&1; then
-            gh release upload v1.6.1 \
-              build/app/outputs/flutter-apk/onda-v1.6.1-*.apk \
+          if gh release view v1.7.0 >/dev/null 2>&1; then
+            gh release upload v1.7.0 \
+              build/app/outputs/flutter-apk/onda-v1.7.0-*.apk \
               --clobber
           else
-            gh release create v1.6.1 \
-              build/app/outputs/flutter-apk/onda-v1.6.1-*.apk \
-              --title "Onda v1.6.1 — Fixed Video Formats & HTTP 403 Downloads" \
-              --notes "Fixed HTTP 403 downloads and missing video quality options: matched googlevideo.com User-Agent and Origin/Referer headers per extraction client (visionOS / iOS / Android / Web) instead of forcing desktop Firefox headers on visionOS URLs, switched NativeDownloadEngine to 2 MB chunked HTTP Range requests with plain-GET fallback and automatic single URL refresh on HTTP 403/410, merged adaptive H.264 videoOnlyStreams paired with Original M4A/AAC audio using lossless native Android MediaExtractor + MediaMuxer MP4 remuxing so HD video downloads appear and save with original audio, added a clean empty-formats state in DownloadConfigSheet, and fixed VaultScreen showing an indeterminate yellow bar on failed transfers." \
+            gh release create v1.7.0 \
+              build/app/outputs/flutter-apk/onda-v1.7.0-*.apk \
+              --title "Onda v1.7.0 — Ad-Free Video Player, SponsorBlock, Resilient Downloads & Auto-Backup" \
+              --notes "Added fullscreen ad-free native Media3 video player (OndaVideoActivity) with seamless Audio/Video handoff, quality & codec switcher (Wi-Fi/Data caps, H.264/VP9/AV1), SponsorBlock (off/prompt/auto-skip, colored seek markers, Undo, anti-loop guard), pro gestures (brightness, volume, horizontal scrub with chapter preview, double-tap skip, long-press 2x hold, pinch-to-zoom), Picture-in-Picture, Arabic RTL/Bilingual subtitle overlay & offline companion .srt loader, aspect modes, rotation lock, A-B loop, sleep timer, chapters, and preamp boost. Fixed unfinished downloads vanishing on restart (full-state persistence + disk .part probe) and fixed video downloads stalling at 100% (timestamp-interleaved MediaMuxer + monotonic phase progress 0-72-90-99%). Added Following Unified Feed, Session Restore (paused on cold start), Library Search, Moment Notes + Markdown Export, Wi-Fi-Only Auto-Retry Queue, and automatic JSON v2 backup mirror in Downloads/Onda/backups/ surviving APK updates." \
               --latest
           fi

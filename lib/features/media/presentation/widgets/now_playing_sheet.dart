@@ -170,30 +170,82 @@ class NowPlayingSheet extends ConsumerWidget {
               ),
               const SizedBox(height: 18),
 
-              // Full-width Expressive Hero Artwork
-              Hero(
-                tag: 'artwork_${item.id}',
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(30),
-                    boxShadow: [
-                      BoxShadow(
-                        color: accentTint.withValues(alpha: 0.24),
-                        blurRadius: 40,
-                        offset: const Offset(0, 14),
+              // Full-width Expressive Hero Artwork with Watch Video toggle pill
+              Stack(
+                children: [
+                  Hero(
+                    tag: 'artwork_${item.id}',
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(30),
+                        boxShadow: [
+                          BoxShadow(
+                            color: accentTint.withValues(alpha: 0.24),
+                            blurRadius: 40,
+                            offset: const Offset(0, 14),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                  child: AspectRatio(
-                    aspectRatio: 16 / 9.5,
-                    child: MediaArtwork(
-                      url: item.thumbnailUrl,
-                      contentType: item.contentType,
-                      seed: item.accentSeed,
-                      borderRadius: 30,
+                      child: AspectRatio(
+                        aspectRatio: 16 / 9.5,
+                        child: MediaArtwork(
+                          url: item.thumbnailUrl,
+                          contentType: item.contentType,
+                          seed: item.accentSeed,
+                          borderRadius: 30,
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  if (!state.isOfflineSource)
+                    Positioned(
+                      right: 12,
+                      bottom: 12,
+                      child: Material(
+                        color: Colors.black.withValues(alpha: 0.68),
+                        shape: const StadiumBorder(),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () async {
+                            HapticFeedback.lightImpact();
+                            try {
+                              await notifier.openInVideoPlayer();
+                            } catch (e) {
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                                SnackBar(content: Text('$e')),
+                              );
+                            }
+                          },
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  LucideIcons.monitorPlay,
+                                  size: 14,
+                                  color: Colors.white,
+                                ),
+                                SizedBox(width: 6),
+                                Text(
+                                  'Video',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 22),
 
@@ -529,13 +581,12 @@ class NowPlayingSheet extends ConsumerWidget {
                       icon: LucideIcons.bookmarkPlus,
                       label: 'Pin',
                       active: false,
-                      onTap: () {
-                        HapticFeedback.mediumImpact();
-                        ref.read(bookmarksProvider.notifier).addBookmark(
-                              track: item,
-                              position: state.position,
-                            );
-                      },
+                      onTap: () => _showPinMomentDialog(
+                        context,
+                        ref,
+                        item,
+                        state.position,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -616,6 +667,68 @@ class NowPlayingSheet extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _showPinMomentDialog(
+    BuildContext context,
+    WidgetRef ref,
+    MediaItem item,
+    Duration position,
+  ) async {
+    HapticFeedback.mediumImpact();
+    final labelCtrl = TextEditingController();
+    final noteCtrl = TextEditingController();
+    try {
+      final saved = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Pin ${OndaFormatters.duration(position)}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: labelCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Label (optional)',
+                  hintText: 'Key takeaway',
+                ),
+                textInputAction: TextInputAction.next,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: noteCtrl,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Note (optional)',
+                  hintText: 'Add context or quote…',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Pin'),
+            ),
+          ],
+        ),
+      );
+      if (saved == true) {
+        ref.read(bookmarksProvider.notifier).addBookmark(
+              track: item,
+              position: position,
+              label: labelCtrl.text,
+              note: noteCtrl.text,
+            );
+      }
+    } finally {
+      labelCtrl.dispose();
+      noteCtrl.dispose();
+    }
   }
 
   void _cycleSleepTimer(

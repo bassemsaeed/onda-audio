@@ -122,10 +122,40 @@ class VaultScreen extends ConsumerWidget {
             if (activeTasks.isNotEmpty) ...[
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-                  child: Text(
-                    'Transfers (${activeTasks.length})',
-                    style: text.titleLarge,
+                  padding: const EdgeInsets.fromLTRB(20, 0, 16, 10),
+                  child: Row(
+                    children: [
+                      Text(
+                        'Transfers (${activeTasks.length})',
+                        style: text.titleLarge,
+                      ),
+                      const Spacer(),
+                      if (activeTasks.any(
+                        (t) =>
+                            t.status is DownloadPaused ||
+                            t.status is DownloadFailed,
+                      ))
+                        TextButton.icon(
+                          onPressed: () async {
+                            HapticFeedback.selectionClick();
+                            final count = await ref
+                                .read(downloadsProvider.notifier)
+                                .retryAllPendingOnWifi();
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  count > 0
+                                      ? 'Resuming $count transfer${count == 1 ? '' : 's'}'
+                                      : 'Connect to Wi-Fi or tap Resume per item',
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(LucideIcons.refreshCw, size: 14),
+                          label: const Text('Retry All'),
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -407,17 +437,24 @@ class _ActiveTransferTile extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
 
-    final (progress, telemetry, isPausedOrFailed) = switch (task.status) {
+    final (progress, telemetry, isPausedOrFailed, isMuxing) = switch (task.status) {
       DownloadActive(
         :final progress,
         :final downloadedBytes,
         :final totalBytes,
         :final speedBytesPerSec,
+        :final phaseLabel,
+        :final isMuxing,
       ) =>
         (
           progress,
-          '${OndaFormatters.bytes(downloadedBytes)} / ${OndaFormatters.bytes(totalBytes)} · ${OndaFormatters.speed(speedBytesPerSec)}',
+          isMuxing
+              ? (phaseLabel ?? 'Merging video & audio…')
+              : (phaseLabel != null && phaseLabel.isNotEmpty
+                  ? '$phaseLabel · ${OndaFormatters.speed(speedBytesPerSec)}'
+                  : '${OndaFormatters.bytes(downloadedBytes)} / ${OndaFormatters.bytes(totalBytes)} · ${OndaFormatters.speed(speedBytesPerSec)}'),
           false,
+          isMuxing,
         ),
       DownloadPaused(
         :final progress,
@@ -426,11 +463,24 @@ class _ActiveTransferTile extends ConsumerWidget {
       ) =>
         (
           progress,
-          'Paused · ${OndaFormatters.bytes(downloadedBytes)} / ${OndaFormatters.bytes(totalBytes)}',
+          'Paused · ${OndaFormatters.bytes(downloadedBytes)}${totalBytes > 0 ? ' / ${OndaFormatters.bytes(totalBytes)}' : ''}',
           true,
+          false,
         ),
-      DownloadFailed(:final message) => (0.0, message, true),
-      _ => (0.0, 'Preparing...', false),
+      DownloadFailed(
+        :final message,
+        :final progress,
+        :final downloadedBytes,
+      ) =>
+        (
+          progress,
+          downloadedBytes > 0
+              ? '$message · ${OndaFormatters.bytes(downloadedBytes)} saved'
+              : message,
+          true,
+          false,
+        ),
+      _ => (0.0, 'Preparing...', false, false),
     };
 
     return Padding(
@@ -455,7 +505,7 @@ class _ActiveTransferTile extends ConsumerWidget {
                   ),
                   const SizedBox(width: 10),
                   Text(
-                    '${(progress * 100).round()}%',
+                    isMuxing ? '${(progress * 100).round()}% · Mux' : '${(progress * 100).round()}%',
                     style: text.labelMedium?.copyWith(color: scheme.primary),
                   ),
                 ],
@@ -468,6 +518,7 @@ class _ActiveTransferTile extends ConsumerWidget {
                 color: switch (task.status) {
                   DownloadFailed() => c.destructive,
                   DownloadPaused() => c.warning,
+                  DownloadActive(isMuxing: true) => scheme.primary,
                   _ => c.live,
                 },
               ),
@@ -558,7 +609,11 @@ class _CompletedVaultTile extends ConsumerWidget {
         child: InkWell(
           onTap: () {
             HapticFeedback.lightImpact();
-            ref.read(audioPlayerProvider.notifier).playOfflineTask(task);
+            if (task.format == DownloadFormat.video) {
+              ref.read(audioPlayerProvider.notifier).openInVideoPlayer(offlineTask: task);
+            } else {
+              ref.read(audioPlayerProvider.notifier).playOfflineTask(task);
+            }
           },
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 11, 10, 11),
@@ -612,6 +667,21 @@ class _CompletedVaultTile extends ConsumerWidget {
                     ],
                   ),
                 ),
+                if (task.format == DownloadFormat.video)
+                  IconButton(
+                    tooltip: 'Play as Audio',
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      ref
+                          .read(audioPlayerProvider.notifier)
+                          .playOfflineTask(task);
+                    },
+                    icon: Icon(
+                      LucideIcons.headphones,
+                      size: 18,
+                      color: c.inkSecondary,
+                    ),
+                  ),
                 IconButton(
                   tooltip: 'Delete',
                   onPressed: () {

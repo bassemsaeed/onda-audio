@@ -5,6 +5,8 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import io.flutter.plugin.common.EventChannel
@@ -42,6 +44,7 @@ class NativeDownloadEngine(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val knownTotals = ConcurrentHashMap<String, Long>()
+    private val lastPercents = ConcurrentHashMap<String, Int>()
     private val client = OndaHttpClient.downloadClient
 
     @Volatile
@@ -133,6 +136,7 @@ class NativeDownloadEngine(
         val muxTmpFile = File(targetFile.parentFile, "${targetFile.name}.mux.tmp")
 
         activeJobs.remove(downloadId)?.cancel()
+        lastPercents.remove(downloadId)
 
         // If the final file already exists and is non-empty, report completed immediately!
         if (targetFile.exists() && targetFile.length() > 0L) {
@@ -145,6 +149,7 @@ class NativeDownloadEngine(
                     totalBytes = size,
                     speedBytesPerSec = 0L,
                     localPath = targetFile.absolutePath,
+                    progressPercent = 100,
                 )
             }
             return targetFile.absolutePath
@@ -162,17 +167,19 @@ class NativeDownloadEngine(
                 while (isActive) {
                     try {
                         if (activeMuxAudioUrl != null) {
-                            // Adaptive HD video + Original M4A audio -> native lossless MediaMuxer MP4!
+                            // Adaptive HD video (0..72%) + Original M4A audio (72..90%)
+                            // -> lossless interleaved MediaMuxer MP4 (90..99%).
                             val vResult = downloadStreamToPart(
                                 downloadId = downloadId,
                                 streamUrl = activeUrl,
                                 partFile = videoPartFile,
                                 targetPath = targetFile.absolutePath,
-                                progressScale = 0.78,
+                                progressScale = 0.72,
                                 progressOffset = 0.0,
+                                phaseLabel = "Downloading video…",
+                                baseExistingBytes = 0L,
                             )
-                            if (vResult == null) return@launch
-                            if (!isActive) return@launch
+                            if (vResult == null || !isActive) return@launch
 
                             val aResult = downloadStreamToPart(
                                 downloadId = downloadId,
@@ -180,31 +187,56 @@ class NativeDownloadEngine(
                                 partFile = audioPartFile,
                                 targetPath = targetFile.absolutePath,
                                 progressScale = 0.18,
-                                progressOffset = 0.78,
+                                progressOffset = 0.72,
+                                phaseLabel = "Downloading audio…",
+                                baseExistingBytes = vResult,
                             )
-                            if (aResult == null) return@launch
-                            if (!isActive) return@launch
+                            if (aResult == null || !isActive) return@launch
 
+                            val combinedBytes = vResult + aResult
                             emitProgress(
                                 downloadId = downloadId,
-                                status = "downloading",
-                                downloadedBytes = vResult + aResult,
-                                totalBytes = (vResult + aResult + 1024L),
+                                status = "muxing",
+                                downloadedBytes = combinedBytes,
+                                totalBytes = combinedBytes,
                                 speedBytesPerSec = 0L,
                                 localPath = targetFile.absolutePath,
+                                progressPercent = monotonicPercent(downloadId, 90),
+                                phaseLabel = "Merging video & audio…",
                             )
 
                             muxMp4Files(
+                                downloadId = downloadId,
                                 videoFile = videoPartFile,
                                 audioFile = audioPartFile,
                                 outputFile = muxTmpFile,
+                                targetPath = targetFile.absolutePath,
+                                combinedBytes = combinedBytes,
                             )
+                            if (!isActive) {
+                                runCatching { muxTmpFile.delete() }
+                                emitProgress(
+                                    downloadId = downloadId,
+                                    status = "paused",
+                                    downloadedBytes = bestExistingBytes(partFile, videoPartFile, audioPartFile),
+                                    totalBytes = knownTotals[downloadId] ?: combinedBytes,
+                                    speedBytesPerSec = 0L,
+                                    localPath = targetFile.absolutePath,
+                                    progressPercent = lastPercents[downloadId] ?: 90,
+                                )
+                                return@launch
+                            }
+                            if (!muxTmpFile.exists() || muxTmpFile.length() <= 0L) {
+                                throw IllegalStateException("Merged MP4 output was empty")
+                            }
+
                             finalizePartFile(muxTmpFile, targetFile)
                             runCatching { videoPartFile.delete() }
                             runCatching { audioPartFile.delete() }
 
-                            val finalSize = targetFile.length().coerceAtLeast(vResult + aResult)
+                            val finalSize = targetFile.length().coerceAtLeast(combinedBytes)
                             knownTotals.remove(downloadId)
+                            lastPercents.remove(downloadId)
                             emitProgress(
                                 downloadId = downloadId,
                                 status = "completed",
@@ -212,17 +244,20 @@ class NativeDownloadEngine(
                                 totalBytes = finalSize,
                                 speedBytesPerSec = 0L,
                                 localPath = targetFile.absolutePath,
+                                progressPercent = 100,
                             )
                             return@launch
                         } else {
-                            // Single audio or progressive muxed video stream.
+                            // Single audio or progressive muxed video stream (0..99%).
                             val downloaded = downloadStreamToPart(
                                 downloadId = downloadId,
                                 streamUrl = activeUrl,
                                 partFile = partFile,
                                 targetPath = targetFile.absolutePath,
-                                progressScale = 1.0,
+                                progressScale = 0.99,
                                 progressOffset = 0.0,
+                                phaseLabel = "Downloading…",
+                                baseExistingBytes = 0L,
                             )
                             if (downloaded == null || !isActive) return@launch
                             if (downloaded <= 0L) {
@@ -240,6 +275,7 @@ class NativeDownloadEngine(
                             finalizePartFile(partFile, targetFile)
                             val finalSize = targetFile.length().coerceAtLeast(downloaded)
                             knownTotals.remove(downloadId)
+                            lastPercents.remove(downloadId)
                             emitProgress(
                                 downloadId = downloadId,
                                 status = "completed",
@@ -247,6 +283,7 @@ class NativeDownloadEngine(
                                 totalBytes = finalSize,
                                 speedBytesPerSec = 0L,
                                 localPath = targetFile.absolutePath,
+                                progressPercent = 100,
                             )
                             return@launch
                         }
@@ -279,11 +316,13 @@ class NativeDownloadEngine(
                             speedBytesPerSec = 0L,
                             localPath = targetFile.absolutePath,
                             error = "HTTP ${e.code}",
+                            progressPercent = lastPercents[downloadId] ?: 0,
                         )
                         return@launch
                     }
                 }
             } catch (_: CancellationException) {
+                runCatching { muxTmpFile.delete() }
                 emitProgress(
                     downloadId = downloadId,
                     status = "paused",
@@ -291,6 +330,7 @@ class NativeDownloadEngine(
                     totalBytes = knownTotals[downloadId] ?: resolvedTotal,
                     speedBytesPerSec = 0L,
                     localPath = targetFile.absolutePath,
+                    progressPercent = lastPercents[downloadId] ?: 0,
                 )
             } catch (e: Exception) {
                 runCatching { muxTmpFile.delete() }
@@ -302,6 +342,7 @@ class NativeDownloadEngine(
                     speedBytesPerSec = 0L,
                     localPath = targetFile.absolutePath,
                     error = e.message ?: "Download failed",
+                    progressPercent = lastPercents[downloadId] ?: 0,
                 )
             } finally {
                 activeJobs.remove(downloadId)
@@ -317,6 +358,14 @@ class NativeDownloadEngine(
     private fun bestExistingBytes(vararg files: File): Long =
         files.sumOf { if (it.exists()) it.length() else 0L }
 
+    private fun monotonicPercent(downloadId: String, candidate: Int): Int {
+        val clamped = candidate.coerceIn(0, 99)
+        val prev = lastPercents[downloadId] ?: 0
+        val next = maxOf(prev, clamped)
+        lastPercents[downloadId] = next
+        return next
+    }
+
     /**
      * Downloads [streamUrl] into [partFile] using 2 MB HTTP `Range` chunks on
      * `googlevideo.com` URLs (matching [YoutubeChunkingDataSource] to avoid CDN
@@ -329,6 +378,8 @@ class NativeDownloadEngine(
         targetPath: String,
         progressScale: Double,
         progressOffset: Double,
+        phaseLabel: String,
+        baseExistingBytes: Long,
     ): Long? {
         val ctx = currentCoroutineContext()
         var downloaded = if (partFile.exists()) partFile.length() else 0L
@@ -396,7 +447,13 @@ class NativeDownloadEngine(
                             -1L
                         }
                     if (totalLength > 0L) {
-                        knownTotals[downloadId] = (totalLength / progressScale.coerceAtLeast(0.1)).toLong()
+                        // Estimate full combined total only once per phase accurately.
+                        val estTotal = if (progressScale >= 0.98) {
+                            totalLength
+                        } else {
+                            (baseExistingBytes + totalLength).coerceAtLeast(knownTotals[downloadId] ?: 0L)
+                        }
+                        knownTotals[downloadId] = estTotal
                         val bytesNeeded = (totalLength - downloaded).coerceAtLeast(0L) + (2L * 1024L * 1024L)
                         val usable = runCatching { partFile.parentFile?.usableSpace ?: Long.MAX_VALUE }
                             .getOrDefault(Long.MAX_VALUE)
@@ -420,25 +477,28 @@ class NativeDownloadEngine(
                             val elapsed = now - lastEmitTime
                             if (elapsed >= 250L) {
                                 val speed = (bytesSinceLastEmit * 1000L) / elapsed.coerceAtLeast(1L)
-                                val displayTotal = if (totalLength > 0L) {
-                                    (totalLength / progressScale.coerceAtLeast(0.1)).toLong()
-                                } else {
-                                    0L
-                                }
-                                val displayDone = if (displayTotal > 0L && totalLength > 0L) {
-                                    val frac = (progressOffset + (downloaded.toDouble() / totalLength.toDouble()) * progressScale)
+                                val realDone = baseExistingBytes + downloaded
+                                val rawFrac = if (totalLength > 0L) {
+                                    (progressOffset + (downloaded.toDouble() / totalLength.toDouble()) * progressScale)
                                         .coerceIn(0.0, 0.99)
-                                    (frac * displayTotal).toLong()
                                 } else {
-                                    downloaded
+                                    progressOffset.coerceIn(0.0, 0.99)
+                                }
+                                val pct = monotonicPercent(downloadId, (rawFrac * 100.0).toInt())
+                                val reportedTotal = if (pct > 0 && realDone > 0L) {
+                                    maxOf(baseExistingBytes + totalLength.coerceAtLeast(0L), (realDone * 100L) / pct.toLong())
+                                } else {
+                                    knownTotals[downloadId] ?: 0L
                                 }
                                 emitProgress(
                                     downloadId = downloadId,
                                     status = "downloading",
-                                    downloadedBytes = displayDone,
-                                    totalBytes = displayTotal,
+                                    downloadedBytes = realDone,
+                                    totalBytes = reportedTotal,
                                     speedBytesPerSec = speed,
                                     localPath = targetPath,
+                                    progressPercent = pct,
+                                    phaseLabel = phaseLabel,
                                 )
                                 lastEmitTime = now
                                 bytesSinceLastEmit = 0L
@@ -458,18 +518,42 @@ class NativeDownloadEngine(
             if (retryPlain) continue
         }
 
+        // Emit end-of-phase tick cleanly so UI reflects exact boundary (e.g., 72% after video, 90% after audio).
+        if (ctx.isActive) {
+            val endPct = monotonicPercent(downloadId, ((progressOffset + progressScale) * 100.0).toInt())
+            val realDone = baseExistingBytes + downloaded
+            emitProgress(
+                downloadId = downloadId,
+                status = "downloading",
+                downloadedBytes = realDone,
+                totalBytes = maxOf(knownTotals[downloadId] ?: 0L, realDone),
+                speedBytesPerSec = 0L,
+                localPath = targetPath,
+                progressPercent = endPct,
+                phaseLabel = phaseLabel,
+            )
+        }
+
         return downloaded
     }
 
     /**
-     * Lossless native Android MP4 remuxing (zero re-encoding, near-instant speed).
-     * Combines an H.264/AVC video-only file with an M4A/AAC Original audio file.
+     * Lossless native Android MP4 remuxing (zero re-encoding, timestamp-interleaved).
+     *
+     * Fixes v1.6.1 stall at 100%: previously ALL video samples were written before
+     * ANY audio sample, forcing MediaMuxer to buffer the entire track in RAM and
+     * stall massively on long videos. Interleaving samples by presentationTimeUs
+     * keeps memory flat and finishes long HD videos in seconds.
      */
-    private fun muxMp4Files(
+    private suspend fun muxMp4Files(
+        downloadId: String,
         videoFile: File,
         audioFile: File,
         outputFile: File,
+        targetPath: String,
+        combinedBytes: Long,
     ) {
+        val ctx = currentCoroutineContext()
         if (outputFile.exists()) outputFile.delete()
         val videoExtractor = MediaExtractor()
         val audioExtractor = MediaExtractor()
@@ -489,23 +573,129 @@ class NativeDownloadEngine(
             val vFormat = videoExtractor.getTrackFormat(vTrackIndex)
             val aFormat = audioExtractor.getTrackFormat(aTrackIndex)
 
+            val vDurUs = safeDurationUs(vFormat)
+            val aDurUs = safeDurationUs(aFormat)
+            val totalDurationUs = maxOf(vDurUs, aDurUs)
+
             muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val outVideoTrack = muxer.addTrack(vFormat)
             val outAudioTrack = muxer.addTrack(aFormat)
             muxer.start()
 
-            val maxInputSize = maxOf(
+            var bufferCapacity = maxOf(
                 safeMaxInputSize(vFormat),
                 safeMaxInputSize(aFormat),
                 1024 * 1024,
-            )
-            val buffer = ByteBuffer.allocateDirect(maxInputSize)
+            ).coerceAtMost(4 * 1024 * 1024)
+            var buffer = ByteBuffer.allocateDirect(bufferCapacity)
             val info = MediaCodec.BufferInfo()
 
-            copySamples(videoExtractor, muxer, outVideoTrack, buffer, info)
-            copySamples(audioExtractor, muxer, outAudioTrack, buffer, info)
+            var videoDone = false
+            var audioDone = false
+            var lastVideoPts = -1L
+            var lastAudioPts = -1L
+            var lastEmitMs = System.currentTimeMillis()
+            var lastWrittenPtsUs = 0L
 
-            muxer.stop()
+            while (ctx.isActive && (!videoDone || !audioDone)) {
+                val vPts = if (!videoDone) videoExtractor.sampleTime else Long.MAX_VALUE
+                val aPts = if (!audioDone) audioExtractor.sampleTime else Long.MAX_VALUE
+
+                if (vPts < 0L && !videoDone) {
+                    if (!videoExtractor.advance()) {
+                        videoDone = true
+                    }
+                    continue
+                }
+                if (aPts < 0L && !audioDone) {
+                    if (!audioExtractor.advance()) {
+                        audioDone = true
+                    }
+                    continue
+                }
+
+                val pickVideo = if (videoDone) {
+                    false
+                } else if (audioDone) {
+                    true
+                } else {
+                    vPts <= aPts
+                }
+
+                val extractor = if (pickVideo) videoExtractor else audioExtractor
+                val outTrack = if (pickVideo) outVideoTrack else outAudioTrack
+                val rawPts = if (pickVideo) vPts else aPts
+
+                buffer.clear()
+                val sampleSize = try {
+                    extractor.readSampleData(buffer, 0)
+                } catch (_: IllegalArgumentException) {
+                    // Grow buffer safely (up to 8 MB) for unexpectedly large HD keyframes.
+                    if (bufferCapacity >= 8 * 1024 * 1024) {
+                        throw IllegalStateException("Video keyframe exceeds mux buffer")
+                    }
+                    bufferCapacity = (bufferCapacity * 2).coerceAtMost(8 * 1024 * 1024)
+                    buffer = ByteBuffer.allocateDirect(bufferCapacity)
+                    extractor.readSampleData(buffer, 0)
+                }
+
+                if (sampleSize < 0) {
+                    if (pickVideo) videoDone = true else audioDone = true
+                    continue
+                }
+
+                val safePts = if (pickVideo) {
+                    val s = if (lastVideoPts >= 0L && rawPts < lastVideoPts) lastVideoPts + 1L else rawPts
+                    lastVideoPts = s
+                    s
+                } else {
+                    val s = if (lastAudioPts >= 0L && rawPts < lastAudioPts) lastAudioPts + 1L else rawPts
+                    lastAudioPts = s
+                    s
+                }
+
+                info.offset = 0
+                info.size = sampleSize
+                info.presentationTimeUs = safePts
+                info.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                    MediaCodec.BUFFER_FLAG_KEY_FRAME
+                } else {
+                    0
+                }
+
+                muxer.writeSampleData(outTrack, buffer, info)
+                if (safePts > lastWrittenPtsUs) lastWrittenPtsUs = safePts
+
+                val advanced = extractor.advance()
+                if (!advanced) {
+                    if (pickVideo) videoDone = true else audioDone = true
+                }
+
+                val now = System.currentTimeMillis()
+                if (now - lastEmitMs >= 350L) {
+                    val muxFrac = if (totalDurationUs > 0L) {
+                        (lastWrittenPtsUs.toDouble() / totalDurationUs.toDouble()).coerceIn(0.0, 1.0)
+                    } else {
+                        0.5
+                    }
+                    val pct = monotonicPercent(downloadId, (90.0 + muxFrac * 9.0).toInt())
+                    emitProgress(
+                        downloadId = downloadId,
+                        status = "muxing",
+                        downloadedBytes = combinedBytes,
+                        totalBytes = combinedBytes,
+                        speedBytesPerSec = 0L,
+                        localPath = targetPath,
+                        progressPercent = pct,
+                        phaseLabel = "Merging video & audio…",
+                    )
+                    lastEmitMs = now
+                }
+            }
+
+            if (ctx.isActive) {
+                muxer.stop()
+            }
         } finally {
             runCatching { muxer?.release() }
             runCatching { videoExtractor.release() }
@@ -521,6 +711,16 @@ class NativeDownloadEngine(
         return null
     }
 
+    private fun safeDurationUs(format: MediaFormat): Long {
+        return runCatching {
+            if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                format.getLong(MediaFormat.KEY_DURATION)
+            } else {
+                0L
+            }
+        }.getOrDefault(0L).coerceAtLeast(0L)
+    }
+
     private fun safeMaxInputSize(format: MediaFormat): Int {
         return runCatching {
             if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
@@ -529,38 +729,6 @@ class NativeDownloadEngine(
                 0
             }
         }.getOrDefault(0)
-    }
-
-    private fun copySamples(
-        extractor: MediaExtractor,
-        muxer: MediaMuxer,
-        outTrackIndex: Int,
-        buffer: ByteBuffer,
-        info: MediaCodec.BufferInfo,
-    ) {
-        var lastPts = -1L
-        while (true) {
-            buffer.clear()
-            val sampleSize = extractor.readSampleData(buffer, 0)
-            if (sampleSize < 0) break
-            val rawPts = extractor.sampleTime
-            if (rawPts < 0L) {
-                extractor.advance()
-                continue
-            }
-            val safePts = if (lastPts >= 0L && rawPts < lastPts) lastPts + 1L else rawPts
-            lastPts = safePts
-            info.offset = 0
-            info.size = sampleSize
-            info.presentationTimeUs = safePts
-            info.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
-                MediaCodec.BUFFER_FLAG_KEY_FRAME
-            } else {
-                0
-            }
-            muxer.writeSampleData(outTrackIndex, buffer, info)
-            extractor.advance()
-        }
     }
 
     /** Writes a standard `.m3u` playlist manifest atomically inside a downloaded list folder. */
@@ -630,6 +798,121 @@ class NativeDownloadEngine(
         }.getOrNull()
     }
 
+    fun probePartialBytes(
+        fileName: String,
+        category: String,
+        folderName: String? = null,
+    ): Map<String, Any> {
+        val targetFile = resolveTargetFile(
+            category = category,
+            fileName = fileName,
+            folderName = folderName,
+        )
+        val completed = targetFile.exists() && targetFile.length() > 0L
+        val finalBytes = if (completed) targetFile.length() else 0L
+        val parent = targetFile.parentFile
+        val partBytes = listOf(".part", ".video.part", ".audio.part").sumOf { suffix ->
+            val f = File(parent, "${targetFile.name}$suffix")
+            if (f.exists()) f.length() else 0L
+        }
+        return mapOf(
+            "exists" to (completed || partBytes > 0L),
+            "completed" to completed,
+            "localPath" to targetFile.absolutePath,
+            "finalBytes" to finalBytes,
+            "partialBytes" to partBytes,
+        )
+    }
+
+    fun isWifiConnected(): Boolean {
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return@runCatching false
+            val network = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                !cm.isActiveNetworkMetered
+        }.getOrDefault(false)
+    }
+
+    private fun resolveAutoBackupFile(): File {
+        val root = getEffectiveDownloadDir()
+        val backupDir = File(root, "backups")
+        if (!backupDir.exists()) backupDir.mkdirs()
+        return File(backupDir, AUTO_BACKUP_FILE_NAME)
+    }
+
+    /**
+     * Atomically writes the JSON backup to `<effectiveDownloadDir>/backups/onda_auto_backup.json`
+     * with `.tmp` -> `.bak` rotation so uninstalling/reinstalling debug-signed APKs
+     * never loses user lists, history, channels, notes, settings, or unfinished downloads.
+     */
+    fun writeAutoBackup(content: String): String? {
+        if (content.isBlank()) return null
+        return runCatching {
+            val target = resolveAutoBackupFile()
+            val dir = target.parentFile ?: return@runCatching null
+            if (!dir.exists() && !dir.mkdirs()) return@runCatching null
+            val tmp = File(dir, "${target.name}.tmp")
+            val bak = File(dir, "${target.name}.bak")
+            tmp.writeText(content, Charsets.UTF_8)
+            if (target.exists() && target.length() > 2L) {
+                runCatching {
+                    target.copyTo(bak, overwrite = true)
+                }
+            }
+            finalizePartFile(tmp, target)
+            target.absolutePath
+        }.getOrNull()
+    }
+
+    fun readAutoBackup(): String? {
+        return runCatching {
+            val target = resolveAutoBackupFile()
+            val bak = File(target.parentFile, "${target.name}.bak")
+            val primaryText = if (target.exists() && target.length() > 2L) {
+                runCatching { target.readText(Charsets.UTF_8) }.getOrNull()
+            } else {
+                null
+            }
+            if (!primaryText.isNullOrBlank() && primaryText.trimStart().startsWith("{")) {
+                return@runCatching primaryText
+            }
+            val bakText = if (bak.exists() && bak.length() > 2L) {
+                runCatching { bak.readText(Charsets.UTF_8) }.getOrNull()
+            } else {
+                null
+            }
+            if (!bakText.isNullOrBlank() && bakText.trimStart().startsWith("{")) {
+                bakText
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
+    fun findCompanionSubtitle(mediaPath: String): String? {
+        if (mediaPath.isBlank()) return null
+        return runCatching {
+            val mediaFile = File(mediaPath)
+            val parent = mediaFile.parentFile ?: return@runCatching null
+            if (!parent.exists() || !parent.isDirectory) return@runCatching null
+            val stem = mediaFile.nameWithoutExtension
+            val exact = File(parent, "$stem.srt")
+            if (exact.exists() && exact.length() > 0L) return@runCatching exact.absolutePath
+            parent.listFiles()
+                ?.firstOrNull { f ->
+                    f.isFile &&
+                        f.extension.equals("srt", ignoreCase = true) &&
+                        (f.nameWithoutExtension.equals(stem, ignoreCase = true) ||
+                            f.nameWithoutExtension.startsWith("${stem}_", ignoreCase = true) ||
+                            f.nameWithoutExtension.startsWith("$stem.", ignoreCase = true))
+                }
+                ?.absolutePath
+        }.getOrNull()
+    }
+
     fun pauseDownload(downloadId: String) {
         activeJobs.remove(downloadId)?.cancel()
     }
@@ -637,6 +920,7 @@ class NativeDownloadEngine(
     fun deleteDownload(downloadId: String, localPath: String?): Boolean {
         activeJobs.remove(downloadId)?.cancel()
         knownTotals.remove(downloadId)
+        lastPercents.remove(downloadId)
         if (localPath.isNullOrBlank()) return true
         val file = File(localPath)
         val parent = file.parentFile
@@ -652,6 +936,7 @@ class NativeDownloadEngine(
         scope.cancel()
         activeJobs.clear()
         knownTotals.clear()
+        lastPercents.clear()
         mainHandler.removeCallbacksAndMessages(null)
         eventSink = null
     }
@@ -741,6 +1026,8 @@ class NativeDownloadEngine(
         speedBytesPerSec: Long,
         localPath: String,
         error: String? = null,
+        progressPercent: Int? = null,
+        phaseLabel: String? = null,
     ) {
         if (released || eventSink == null) return
         val payload = mapOf(
@@ -751,6 +1038,8 @@ class NativeDownloadEngine(
             "speedBytesPerSec" to speedBytesPerSec,
             "localPath" to localPath,
             "error" to error,
+            "progressPercent" to progressPercent,
+            "phaseLabel" to phaseLabel,
         )
         mainHandler.post {
             if (!released) {
@@ -761,5 +1050,6 @@ class NativeDownloadEngine(
 
     companion object {
         private const val DOWNLOAD_CHUNK_BYTES = 2L * 1024L * 1024L // 2 MB fast burst chunks
+        const val AUTO_BACKUP_FILE_NAME = "onda_auto_backup.json"
     }
 }

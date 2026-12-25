@@ -33,6 +33,7 @@ class NativeChannelBridge {
   static const _subtitlesChannel = MethodChannel('com.onda.app/subtitles');
   static const _intentsChannel = MethodChannel('com.onda.app/intents');
   static const _intentEventsChannel = EventChannel('com.onda.app/intent_events');
+  static const _videoChannel = MethodChannel('com.onda.app/video');
 
   Future<NativeEngineInfo> getEngineInfo() async {
     try {
@@ -864,6 +865,130 @@ class NativeChannelBridge {
       return false;
     } on PlatformException {
       return false;
+    }
+  }
+
+  Future<Map<String, dynamic>?> probePartialBytes({
+    required String fileName,
+    required ContentType category,
+    String? folderName,
+  }) async {
+    try {
+      return await _downloadChannel.invokeMapMethod<String, dynamic>(
+        'probePartialBytes',
+        <String, dynamic>{
+          'fileName': fileName,
+          'category': category.name,
+          if (folderName != null && folderName.trim().isNotEmpty)
+            'folderName': folderName.trim(),
+        },
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<bool> isWifiConnected() async {
+    try {
+      return await _downloadChannel.invokeMethod<bool>('isWifiConnected') ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<String?> writeAutoBackup(String jsonContent) async {
+    try {
+      return await _downloadChannel.invokeMethod<String>(
+        'writeAutoBackup',
+        <String, dynamic>{'content': jsonContent},
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<String?> readAutoBackup() async {
+    try {
+      return await _downloadChannel.invokeMethod<String>('readAutoBackup');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<String?> findCompanionSubtitle(String mediaPath) async {
+    try {
+      return await _downloadChannel.invokeMethod<String>(
+        'findCompanionSubtitle',
+        <String, dynamic>{'mediaPath': mediaPath},
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<VideoPlayerResult?> openVideoPlayer({
+    required String videoId,
+    required String title,
+    required String channel,
+    required bool isLocal,
+    String? localPath,
+    String? companionSrt,
+    required int positionMs,
+    required double speed,
+    required int preampDb,
+    required String audioTrackKey,
+    required int wifiMaxHeight,
+    required int cellularMaxHeight,
+    required String preferCodec,
+    required int skipSeconds,
+    required String subtitleLang,
+    required double subtitleFontSize,
+    required double subtitleBgOpacity,
+    required String sponsorBlockJson,
+  }) async {
+    try {
+      final raw = await _videoChannel.invokeMapMethod<Object?, Object?>(
+        'openVideo',
+        <String, dynamic>{
+          'videoId': videoId,
+          'title': title,
+          'channel': channel,
+          'isLocal': isLocal,
+          'localPath': localPath,
+          'companionSrt': companionSrt,
+          'positionMs': positionMs,
+          'speed': speed,
+          'preampDb': preampDb,
+          'audioTrackKey': audioTrackKey,
+          'wifiMaxHeight': wifiMaxHeight,
+          'cellularMaxHeight': cellularMaxHeight,
+          'preferCodec': preferCodec,
+          'skipSeconds': skipSeconds,
+          'subtitleLang': subtitleLang,
+          'subtitleFontSize': subtitleFontSize,
+          'subtitleBgOpacity': subtitleBgOpacity,
+          'sponsorBlockJson': sponsorBlockJson,
+        },
+      );
+      if (raw == null) return null;
+      return VideoPlayerResult.fromNativeMap(raw);
+    } on MissingPluginException {
+      throw const NativeExtractorException(
+        'Native video player is available on Android.',
+      );
+    } on PlatformException catch (e) {
+      throw NativeExtractorException(e.message ?? 'Could not open video.');
     }
   }
 

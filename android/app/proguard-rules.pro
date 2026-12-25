@@ -11,6 +11,8 @@
 -keep class io.flutter.** { *; }
 -keep class com.onda.onda.MainActivity { *; }
 -keep class com.onda.onda.engine.OndaPlaybackService { *; }
+-keep class com.onda.onda.engine.OndaVideoActivity { *; }
+-keep class com.onda.onda.engine.OndaEngineRegistry { *; }
 
 # Official NewPipeExtractor keep rules
 -keep class org.schabi.newpipe.extractor.** { *; }

@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
@@ -48,6 +49,14 @@
                 <data android:scheme="https" android:host="youtu.be"/>
             </intent-filter>
         </activity>
+        <!-- Fullscreen native Media3 ad-free video player with PiP & SponsorBlock -->
+        <activity
+            android:name=".engine.OndaVideoActivity"
+            android:exported="false"
+            android:supportsPictureInPicture="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" />
         <!-- Background Media3 MediaSessionService for lock-screen & screen-off audio -->
         <service
             android:name=".engine.OndaPlaybackService"

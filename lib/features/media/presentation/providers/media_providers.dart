@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -293,7 +294,10 @@ class MediaListsNotifier extends Notifier<List<MediaList>> {
     }
   }
 
-  void _save() => ref.read(localStoreProvider).saveLists(state);
+  void _save() {
+    ref.read(localStoreProvider).saveLists(state);
+    ref.read(settingsProvider.notifier).scheduleAutoBackup();
+  }
 
   MediaList createList({
     required String name,
@@ -406,12 +410,16 @@ class BookmarksNotifier extends Notifier<List<AudioBookmark>> {
     }
   }
 
-  void _save() => ref.read(localStoreProvider).saveBookmarks(state);
+  void _save() {
+    ref.read(localStoreProvider).saveBookmarks(state);
+    ref.read(settingsProvider.notifier).scheduleAutoBackup();
+  }
 
   void addBookmark({
     required MediaItem track,
     required Duration position,
     String? label,
+    String note = '',
   }) {
     final cleanLabel = (label?.trim().isNotEmpty ?? false)
         ? label!.trim()
@@ -421,10 +429,49 @@ class BookmarksNotifier extends Notifier<List<AudioBookmark>> {
       trackId: track.id,
       position: position,
       label: cleanLabel,
+      note: note.trim(),
       track: track,
     );
     state = [bm, ...state];
     _save();
+  }
+
+  void updateBookmarkNote(String id, {String? label, required String note}) {
+    final next = state.map((b) {
+      if (b.id != id) return b;
+      return b.copyWith(
+        label: (label != null && label.trim().isNotEmpty)
+            ? label.trim()
+            : b.label,
+        note: note.trim(),
+      );
+    }).toList(growable: false);
+    state = next;
+    _save();
+  }
+
+  /// Exports all pinned moments and their notes as crisp Markdown.
+  String exportBookmarksMarkdown() {
+    if (state.isEmpty) return '# Onda Moments\n\n_No saved moments yet._\n';
+    final buf = StringBuffer('# Onda Moments\n\n');
+    for (final b in state) {
+      final secs = b.position.inSeconds;
+      final h = secs ~/ 3600;
+      final m = (secs % 3600) ~/ 60;
+      final s = secs % 60;
+      final ts = h > 0
+          ? '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}'
+          : '$m:${s.toString().padLeft(2, '0')}';
+      final title = b.track?.title ?? b.trackId;
+      buf.writeln('- **[$ts] ${b.label}** — $title');
+      if (b.note.trim().isNotEmpty) {
+        buf.writeln('  > ${b.note.trim().replaceAll('\n', '\n  > ')}');
+      }
+      if (b.track != null && b.track!.url.isNotEmpty) {
+        buf.writeln('  ${b.track!.url}&t=${secs}s');
+      }
+    }
+    return buf.toString();
   }
 
   void deleteBookmark(String id) {
@@ -566,7 +613,10 @@ class FollowedChannelsNotifier extends Notifier<List<ChannelItem>> {
     }
   }
 
-  void _save() => ref.read(localStoreProvider).saveFollowedChannels(state);
+  void _save() {
+    ref.read(localStoreProvider).saveFollowedChannels(state);
+    ref.read(settingsProvider.notifier).scheduleAutoBackup();
+  }
 
   bool isFollowing(String url) => state.any((ch) => ch.url == url);
 
@@ -604,6 +654,42 @@ final followedChannelsProvider =
     NotifierProvider<FollowedChannelsNotifier, List<ChannelItem>>(
   FollowedChannelsNotifier.new,
 );
+
+/// Unified latest-uploads feed across all locally followed channels.
+/// Uses bounded parallel fetching (3 concurrent) with per-channel error isolation.
+final followedFeedProvider = FutureProvider<List<MediaItem>>((ref) async {
+  final channels = ref.watch(followedChannelsProvider);
+  if (channels.isEmpty) return const [];
+  final repo = ref.watch(mediaRepositoryProvider);
+
+  final collected = <MediaItem>[];
+  final seenIds = <String>{};
+  const batchSize = 3;
+
+  for (var i = 0; i < channels.length; i += batchSize) {
+    final slice = channels.skip(i).take(batchSize).toList(growable: false);
+    final results = await Future.wait(
+      slice.map((ch) async {
+        try {
+          final page = await repo.fetchChannelVideos(ch.url);
+          return page.videos.take(10).toList(growable: false);
+        } catch (_) {
+          return const <MediaItem>[];
+        }
+      }),
+    );
+    for (final list in results) {
+      for (final item in list) {
+        if (item.id.isNotEmpty && seenIds.add(item.id)) {
+          collected.add(item);
+        }
+      }
+    }
+    if (!ref.mounted) return const [];
+  }
+
+  return collected.take(60).toList(growable: false);
+});
 
 /// Extracts a YouTube playlist ID when [raw] is a playlist URL or bare ID.
 bool isYoutubePlaylistUrl(String raw) {
@@ -665,11 +751,172 @@ class AudioPlayerNotifier extends Notifier<AudioPlayerState> {
   }
 
   Future<void> _hydrateResumeMemory() async {
-    final saved = await ref.read(localStoreProvider).loadResumePositions();
+    final store = ref.read(localStoreProvider);
+    final saved = await store.loadResumePositions();
     if (!ref.mounted) return;
     for (final entry in saved.entries) {
       _resumeMemory.putIfAbsent(entry.key, () => Duration(seconds: entry.value));
     }
+
+    // Restore last playback session silently as PAUSED — never auto-plays!
+    if (state.currentItem == null) {
+      final session = await store.loadSession();
+      if (!ref.mounted || state.currentItem != null || session == null) return;
+      final item = session.currentItem;
+      if (item == null) return;
+      final totalDur = Duration(seconds: item.durationSeconds.clamp(0, 359999));
+      final pos = totalDur > Duration.zero
+          ? _clampDuration(Duration(seconds: session.positionSeconds), totalDur)
+          : Duration(seconds: session.positionSeconds);
+      state = state.copyWith(
+        currentItem: item,
+        status: PlaybackStatus.paused,
+        position: pos,
+        duration: totalDur,
+        queue: session.queue,
+        queueIndex: session.queueIndex,
+        chapters: session.chapters,
+      );
+    }
+  }
+
+  /// Restores a session snapshot (used by Backup v2 restore when player is idle).
+  void restoreSessionSnapshot(PlaybackSession session) {
+    final item = session.currentItem;
+    if (item == null || state.isPlaying) return;
+    final totalDur = Duration(seconds: item.durationSeconds.clamp(0, 359999));
+    final pos = totalDur > Duration.zero
+        ? _clampDuration(Duration(seconds: session.positionSeconds), totalDur)
+        : Duration(seconds: session.positionSeconds);
+    state = state.copyWith(
+      currentItem: item,
+      status: PlaybackStatus.paused,
+      position: pos,
+      duration: totalDur,
+      queue: session.queue,
+      queueIndex: session.queueIndex,
+      chapters: session.chapters,
+    );
+    ref.read(localStoreProvider).saveSession(session);
+  }
+
+  /// Opens the current item (or an offline downloaded Vault MP4) in the
+  /// fullscreen ad-free native Media3 [OndaVideoActivity]. Handles seamless
+  /// Audio <-> Video handoff preserving exact positionMs, audio track & speed!
+  Future<VideoPlayerResult?> openInVideoPlayer({
+    DownloadTask? offlineTask,
+  }) async {
+    final item = offlineTask?.item ?? state.currentItem;
+    if (item == null) return null;
+
+    final isLocalVideo = offlineTask != null &&
+        offlineTask.format == DownloadFormat.video &&
+        offlineTask.status is DownloadCompleted;
+    final localPath = switch (offlineTask?.status) {
+      DownloadCompleted(:final localPath) => localPath,
+      _ => null,
+    };
+
+    final startPosMs = isLocalVideo
+        ? (_resumeMemory[item.id]?.inMilliseconds ?? 0)
+        : state.position.inMilliseconds;
+
+    // Pause background audio immediately so audio and video never overlap.
+    if (state.isPlaying) {
+      await togglePlayPause();
+    } else if (state.isNativeEngine) {
+      unawaited(ref.read(nativeBridgeProvider).pauseAudio());
+    }
+
+    final bridge = ref.read(nativeBridgeProvider);
+    final settings = ref.read(settingsProvider);
+    String? companionSrt;
+    if (isLocalVideo && localPath != null && localPath.isNotEmpty) {
+      companionSrt = await bridge.findCompanionSubtitle(localPath);
+    }
+
+    final result = await bridge.openVideoPlayer(
+      videoId: item.id,
+      title: item.title,
+      channel: item.channel,
+      isLocal: isLocalVideo,
+      localPath: localPath,
+      companionSrt: companionSrt,
+      positionMs: startPosMs,
+      speed: state.speed,
+      preampDb: settings.preampDb,
+      audioTrackKey: state.activeAudioTrackKey,
+      wifiMaxHeight: settings.videoWifiQuality.targetHeight,
+      cellularMaxHeight: settings.videoCellularQuality.targetHeight,
+      preferCodec: settings.videoPreferCodec,
+      skipSeconds: settings.videoSkipSeconds,
+      subtitleLang: settings.subtitleTargetLang,
+      subtitleFontSize: settings.subtitleFontSize,
+      subtitleBgOpacity: settings.subtitleBgOpacity,
+      sponsorBlockJson: jsonEncode(settings.sponsorBlockCategories),
+    );
+    if (!ref.mounted || result == null) return null;
+
+    final handedOffPos = Duration(milliseconds: result.positionMs.clamp(0, 86400000));
+    _resumeMemory[item.id] = handedOffPos;
+    ref.read(watchHistoryProvider.notifier).recordPlay(
+          item,
+          positionSeconds: handedOffPos.inSeconds,
+        );
+    unawaited(
+      ref.read(localStoreProvider).saveResumePositions(
+            _resumeMemory.map((k, v) => MapEntry(k, v.inSeconds)),
+          ),
+    );
+
+    if (result.switchToAudio && !isLocalVideo) {
+      // Seamless Video -> Audio resume at exact handed-off timestamp & speed!
+      await playLiveAudio(
+        item,
+        queue: state.queue.isNotEmpty ? state.queue : [item],
+        queueIndex: state.queueIndex >= 0 ? state.queueIndex : 0,
+        startAt: handedOffPos,
+      );
+      if (!ref.mounted) return result;
+      if ((result.speed - state.speed).abs() > 0.01) {
+        await setSpeed(result.speed);
+      }
+      final trackKey = result.audioTrackKey;
+      if (trackKey != null &&
+          trackKey.isNotEmpty &&
+          trackKey != state.activeAudioTrackKey) {
+        final match = state.audioTracks
+            .where((t) => t.id == trackKey)
+            .firstOrNull;
+        if (match != null) {
+          await switchAudioTrack(match);
+        }
+      }
+    } else if (state.currentItem?.id == item.id) {
+      state = state.copyWith(
+        position: state.duration > Duration.zero
+            ? _clampDuration(handedOffPos, state.duration)
+            : handedOffPos,
+        speed: result.speed,
+        status: result.completed ? PlaybackStatus.completed : PlaybackStatus.paused,
+      );
+      _persistSessionNow();
+    }
+
+    return result;
+  }
+
+  void _persistSessionNow() {
+    if (state.queue.isEmpty || state.queueIndex < 0) return;
+    ref.read(localStoreProvider).saveSession(
+          PlaybackSession(
+            queue: state.queue,
+            queueIndex: state.queueIndex,
+            positionSeconds: state.position.inSeconds,
+            chapters: state.chapters,
+            savedAt: DateTime.now(),
+          ),
+        );
   }
 
   /// Streams a real YouTube audio stream via Kotlin Media3 MediaSessionService.
@@ -1253,6 +1500,8 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
   bool _batchCancelRequested = false;
   String? _activeBatchDownloadId;
 
+  Timer? _persistThrottleTimer;
+
   @override
   List<DownloadTask> build() {
     final bridge = ref.watch(nativeBridgeProvider);
@@ -1264,6 +1513,8 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
     _hydrate();
 
     ref.onDispose(() {
+      _persistThrottleTimer?.cancel();
+      _persistThrottleTimer = null;
       _batchSeq++;
       _batchCancelRequested = true;
       for (final waiter in _terminalWaiters.values) {
@@ -1280,17 +1531,125 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
   }
 
   Future<void> _hydrate() async {
-    final saved = await ref.read(localStoreProvider).loadCompletedDownloads();
+    final store = ref.read(localStoreProvider);
+    final bridge = ref.read(nativeBridgeProvider);
+    final saved = await store.loadAllDownloads();
     if (!ref.mounted || saved == null) return;
+
     final activeIds = state.map((t) => t.id).toSet();
-    state = [
+    final merged = [
       ...state,
       ...saved.where((t) => !activeIds.contains(t.id)),
     ];
+    state = merged;
+
+    // Reconcile unfinished/paused/failed tasks against real `.part` or completed files on disk.
+    final reconciled = <DownloadTask>[];
+    var changed = false;
+    for (final task in merged) {
+      if (task.status is DownloadCompleted) {
+        reconciled.add(task);
+        continue;
+      }
+      final probe = await bridge.probePartialBytes(
+        fileName: task.fileName,
+        category: task.contentType,
+        folderName: task.folderName,
+      );
+      if (!ref.mounted) return;
+      if (probe == null) {
+        reconciled.add(task);
+        continue;
+      }
+      final isDone = (probe['completed'] as bool?) ?? false;
+      final finalBytes = (probe['finalBytes'] as num?)?.toInt() ?? 0;
+      final partBytes = (probe['partialBytes'] as num?)?.toInt() ?? 0;
+      final localPath = (probe['localPath'] as String?) ?? '';
+
+      if (isDone && finalBytes > 0 && localPath.isNotEmpty) {
+        changed = true;
+        reconciled.add(
+          task.copyWith(
+            status: DownloadCompleted(
+              localPath: localPath,
+              totalBytes: finalBytes,
+              completedAt: DateTime.now(),
+            ),
+          ),
+        );
+      } else if (partBytes > 0) {
+        final prev = task.status;
+        if (prev is DownloadPaused && prev.downloadedBytes != partBytes) {
+          changed = true;
+          reconciled.add(
+            task.copyWith(
+              status: DownloadPaused(
+                downloadedBytes: partBytes,
+                totalBytes: prev.totalBytes,
+                progressPercent: prev.progressPercent,
+              ),
+            ),
+          );
+        } else {
+          reconciled.add(task);
+        }
+      } else {
+        reconciled.add(task);
+      }
+    }
+
+    if (changed && ref.mounted) {
+      state = reconciled;
+      _persistAll(immediate: true);
+    }
+
+    // Optional Wi-Fi-only auto-retry for unfinished/failed downloads.
+    if (ref.mounted && ref.read(settingsProvider).wifiOnlyAutoRetry) {
+      unawaited(retryAllPendingOnWifi());
+    }
   }
 
-  void _persistCompleted() {
-    ref.read(localStoreProvider).saveCompletedDownloads(state);
+  void _persistAll({bool immediate = false, bool triggerAutoBackup = false}) {
+    if (immediate) {
+      _persistThrottleTimer?.cancel();
+      _persistThrottleTimer = null;
+      ref.read(localStoreProvider).saveAllDownloads(state);
+      if (triggerAutoBackup) {
+        ref.read(settingsProvider.notifier).scheduleAutoBackup();
+      }
+      return;
+    }
+    _persistThrottleTimer ??= Timer(const Duration(milliseconds: 1200), () {
+      _persistThrottleTimer = null;
+      if (!ref.mounted) return;
+      ref.read(localStoreProvider).saveAllDownloads(state);
+    });
+  }
+
+  /// Merges restored downloads from Backup v2 without overwriting active/completed local entries.
+  void mergeRestoredDownloads(List<DownloadTask> incoming) {
+    final existingIds = state.map((t) => t.id).toSet();
+    final additions = incoming.where((t) => t.id.isNotEmpty && !existingIds.contains(t.id));
+    if (additions.isEmpty) return;
+    state = [...state, ...additions];
+    _persistAll(immediate: true);
+  }
+
+  /// Resumes all paused/failed downloads when connected to Wi-Fi/unmetered network.
+  Future<int> retryAllPendingOnWifi() async {
+    final bridge = ref.read(nativeBridgeProvider);
+    final onWifi = await bridge.isWifiConnected();
+    if (!ref.mounted || !onWifi) return 0;
+
+    final pendingIds = state
+        .where((t) => t.status is DownloadPaused || t.status is DownloadFailed)
+        .map((t) => t.id)
+        .toList(growable: false);
+    for (final id in pendingIds) {
+      if (!ref.mounted) break;
+      await resume(id);
+    }
+    return pendingIds.length;
   }
 
   void _resolveWaiter(String downloadId, String status) {
@@ -1341,6 +1700,8 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
       newTask,
       ...state.where((t) => t.id != id),
     ];
+    // Persist IMMEDIATELY on enqueue so quitting before completion never drops the task!
+    _persistAll(immediate: true);
 
     final localPath = await ref.read(nativeBridgeProvider).startDownload(
           downloadId: id,
@@ -1365,6 +1726,7 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
           ),
         );
       }).toList(growable: false);
+      _persistAll(immediate: true);
       _resolveWaiter(id, 'failed');
     }
     return id;
@@ -1653,16 +2015,22 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
     state = state.map((task) {
       if (task.id != downloadId) return task;
       return switch (task.status) {
-        DownloadActive(:final downloadedBytes, :final totalBytes) =>
+        DownloadActive(
+          :final downloadedBytes,
+          :final totalBytes,
+          :final progressPercent,
+        ) =>
           task.copyWith(
             status: DownloadPaused(
               downloadedBytes: downloadedBytes,
               totalBytes: totalBytes,
+              progressPercent: progressPercent,
             ),
           ),
         _ => task,
       };
     }).toList(growable: false);
+    _persistAll(immediate: true);
     _resolveWaiter(downloadId, 'paused');
   }
 
@@ -1670,13 +2038,20 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
     final task = state.where((t) => t.id == downloadId).firstOrNull;
     if (task == null) return;
 
-    final (downloaded, total) = switch (task.status) {
-      DownloadPaused(:final downloadedBytes, :final totalBytes) => (
-          downloadedBytes,
-          totalBytes
-        ),
-      DownloadFailed(:final totalBytes) => (0, totalBytes),
-      _ => (0, 0),
+    final (downloaded, total, prevPct) = switch (task.status) {
+      DownloadPaused(
+        :final downloadedBytes,
+        :final totalBytes,
+        :final progressPercent,
+      ) =>
+        (downloadedBytes, totalBytes, progressPercent),
+      DownloadFailed(
+        :final downloadedBytes,
+        :final totalBytes,
+        :final progressPercent,
+      ) =>
+        (downloadedBytes, totalBytes, progressPercent),
+      _ => (0, 0, null),
     };
 
     state = state.map((t) {
@@ -1686,9 +2061,11 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
           downloadedBytes: downloaded,
           totalBytes: total,
           speedBytesPerSec: 0,
+          progressPercent: prevPct,
         ),
       );
     }).toList(growable: false);
+    _persistAll(immediate: true);
 
     final localPath = await ref.read(nativeBridgeProvider).startDownload(
           downloadId: task.id,
@@ -1709,10 +2086,13 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
         return t.copyWith(
           status: DownloadFailed(
             'Could not restart download.',
+            downloadedBytes: downloaded,
             totalBytes: total,
+            progressPercent: prevPct,
           ),
         );
       }).toList(growable: false);
+      _persistAll(immediate: true);
       _resolveWaiter(task.id, 'failed');
     }
   }
@@ -1728,7 +2108,7 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
     if (!ref.mounted) return;
     state = state.where((t) => t.id != downloadId).toList(growable: false);
     _resolveWaiter(downloadId, 'cancelled');
-    _persistCompleted();
+    _persistAll(immediate: true, triggerAutoBackup: true);
   }
 
   void _onNativeDownloadEvent(Map<Object?, Object?> event) {
@@ -1741,8 +2121,11 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
     final speed = (event['speedBytesPerSec'] as num?)?.toInt() ?? 0;
     final localPath = (event['localPath'] as String?) ?? '';
     final error = event['error'] as String?;
+    final progressPercent = (event['progressPercent'] as num?)?.toInt();
+    final phaseLabel = event['phaseLabel'] as String?;
 
-    var finishedAny = false;
+    var terminalState = false;
+    var finishedCompleted = false;
     state = state.map((task) {
       if (task.id != id) return task;
       final prevTotal = switch (task.status) {
@@ -1752,37 +2135,67 @@ class DownloadsNotifier extends Notifier<List<DownloadTask>> {
         DownloadCompleted(:final totalBytes) => totalBytes,
         _ => 0,
       };
+      final prevPct = switch (task.status) {
+        DownloadActive(:final progressPercent) => progressPercent,
+        DownloadPaused(:final progressPercent) => progressPercent,
+        DownloadFailed(:final progressPercent) => progressPercent,
+        _ => null,
+      };
       final resolvedTotal = incomingTotal > 0 ? incomingTotal : prevTotal;
+      final resolvedPct = progressPercent ?? prevPct;
 
       final nextStatus = switch (status) {
         'downloading' => DownloadActive(
             downloadedBytes: downloaded,
             totalBytes: resolvedTotal,
             speedBytesPerSec: speed,
+            progressPercent: resolvedPct,
+            phaseLabel: phaseLabel,
+            isMuxing: false,
           ),
-        'paused' => DownloadPaused(
+        'muxing' => DownloadActive(
             downloadedBytes: downloaded,
             totalBytes: resolvedTotal,
+            speedBytesPerSec: 0,
+            progressPercent: resolvedPct ?? 90,
+            phaseLabel: phaseLabel ?? 'Merging video & audio…',
+            isMuxing: true,
           ),
+        'paused' => () {
+            terminalState = true;
+            return DownloadPaused(
+              downloadedBytes: downloaded,
+              totalBytes: resolvedTotal,
+              progressPercent: resolvedPct,
+            );
+          }(),
         'completed' => () {
-            finishedAny = true;
+            terminalState = true;
+            finishedCompleted = true;
             return DownloadCompleted(
               localPath: localPath,
               totalBytes: resolvedTotal > 0 ? resolvedTotal : downloaded,
               completedAt: DateTime.now(),
             );
           }(),
-        'failed' => DownloadFailed(
-            error ?? 'Download interrupted',
-            totalBytes: resolvedTotal,
-          ),
+        'failed' => () {
+            terminalState = true;
+            return DownloadFailed(
+              error ?? 'Download interrupted',
+              downloadedBytes: downloaded,
+              totalBytes: resolvedTotal,
+              progressPercent: resolvedPct,
+            );
+          }(),
         _ => task.status,
       };
       return task.copyWith(status: nextStatus);
     }).toList(growable: false);
 
-    if (finishedAny) {
-      _persistCompleted();
+    if (terminalState) {
+      _persistAll(immediate: true, triggerAutoBackup: finishedCompleted);
+    } else if (status == 'downloading' || status == 'muxing') {
+      _persistAll(immediate: false);
     }
     if (status == 'completed' || status == 'failed' || status == 'paused') {
       _resolveWaiter(id, status!);

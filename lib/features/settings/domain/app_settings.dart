@@ -72,6 +72,22 @@ enum VideoQualityPref {
       );
 }
 
+const List<String> kSponsorBlockCategories = [
+  'sponsor',
+  'intro',
+  'outro',
+  'selfpromo',
+  'interaction',
+];
+
+const Map<String, String> kDefaultSponsorBlockModes = {
+  'sponsor': 'autoSkip',
+  'intro': 'prompt',
+  'outro': 'prompt',
+  'selfpromo': 'prompt',
+  'interaction': 'off',
+};
+
 @immutable
 class AppSettings {
   const AppSettings({
@@ -94,6 +110,15 @@ class AppSettings {
     this.subtitleDisplayMode = SubtitleDisplayMode.bilingual,
     this.autoFetchSubtitles = true,
     this.mlKitWifiOnly = true,
+    this.videoWifiQuality = VideoQualityPref.p720,
+    this.videoCellularQuality = VideoQualityPref.p360,
+    this.videoPreferCodec = 'auto',
+    this.videoSkipSeconds = 10,
+    this.subtitleFontSize = 16.0,
+    this.subtitleBgOpacity = 0.72,
+    this.wifiOnlyAutoRetry = false,
+    this.autoBackupEnabled = true,
+    this.sponsorBlockCategories = kDefaultSponsorBlockModes,
   });
 
   final ThemeMode themeMode;
@@ -115,6 +140,15 @@ class AppSettings {
   final SubtitleDisplayMode subtitleDisplayMode;
   final bool autoFetchSubtitles;
   final bool mlKitWifiOnly;
+  final VideoQualityPref videoWifiQuality;
+  final VideoQualityPref videoCellularQuality;
+  final String videoPreferCodec; // 'auto' | 'h264' | 'vp9'
+  final int videoSkipSeconds;
+  final double subtitleFontSize;
+  final double subtitleBgOpacity;
+  final bool wifiOnlyAutoRetry;
+  final bool autoBackupEnabled;
+  final Map<String, String> sponsorBlockCategories;
 
   AppSettings copyWith({
     ThemeMode? themeMode,
@@ -137,6 +171,15 @@ class AppSettings {
     SubtitleDisplayMode? subtitleDisplayMode,
     bool? autoFetchSubtitles,
     bool? mlKitWifiOnly,
+    VideoQualityPref? videoWifiQuality,
+    VideoQualityPref? videoCellularQuality,
+    String? videoPreferCodec,
+    int? videoSkipSeconds,
+    double? subtitleFontSize,
+    double? subtitleBgOpacity,
+    bool? wifiOnlyAutoRetry,
+    bool? autoBackupEnabled,
+    Map<String, String>? sponsorBlockCategories,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -161,6 +204,16 @@ class AppSettings {
       subtitleDisplayMode: subtitleDisplayMode ?? this.subtitleDisplayMode,
       autoFetchSubtitles: autoFetchSubtitles ?? this.autoFetchSubtitles,
       mlKitWifiOnly: mlKitWifiOnly ?? this.mlKitWifiOnly,
+      videoWifiQuality: videoWifiQuality ?? this.videoWifiQuality,
+      videoCellularQuality: videoCellularQuality ?? this.videoCellularQuality,
+      videoPreferCodec: videoPreferCodec ?? this.videoPreferCodec,
+      videoSkipSeconds: videoSkipSeconds ?? this.videoSkipSeconds,
+      subtitleFontSize: subtitleFontSize ?? this.subtitleFontSize,
+      subtitleBgOpacity: subtitleBgOpacity ?? this.subtitleBgOpacity,
+      wifiOnlyAutoRetry: wifiOnlyAutoRetry ?? this.wifiOnlyAutoRetry,
+      autoBackupEnabled: autoBackupEnabled ?? this.autoBackupEnabled,
+      sponsorBlockCategories:
+          sponsorBlockCategories ?? this.sponsorBlockCategories,
     );
   }
 
@@ -184,7 +237,29 @@ class AppSettings {
         'subtitleDisplayMode': subtitleDisplayMode.name,
         'autoFetchSubtitles': autoFetchSubtitles,
         'mlKitWifiOnly': mlKitWifiOnly,
+        'videoWifiQuality': videoWifiQuality.name,
+        'videoCellularQuality': videoCellularQuality.name,
+        'videoPreferCodec': videoPreferCodec,
+        'videoSkipSeconds': videoSkipSeconds,
+        'subtitleFontSize': subtitleFontSize,
+        'subtitleBgOpacity': subtitleBgOpacity,
+        'wifiOnlyAutoRetry': wifiOnlyAutoRetry,
+        'autoBackupEnabled': autoBackupEnabled,
+        'sponsorBlockCategories': sponsorBlockCategories,
       };
+
+  static Map<String, String> _parseSponsorBlock(dynamic raw) {
+    final result = Map<String, String>.from(kDefaultSponsorBlockModes);
+    if (raw is Map) {
+      for (final cat in kSponsorBlockCategories) {
+        final v = raw[cat]?.toString();
+        if (v == 'off' || v == 'prompt' || v == 'autoSkip') {
+          result[cat] = v!;
+        }
+      }
+    }
+    return Map<String, String>.unmodifiable(result);
+  }
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
     final modeName = json['themeMode'] as String?;
@@ -198,6 +273,8 @@ class AppSettings {
       (e) => e.name == eqName,
       orElse: () => EqPreset.flat,
     );
+    final rawCodec = (json['videoPreferCodec'] as String?) ?? 'auto';
+    final codec = (rawCodec == 'h264' || rawCodec == 'vp9') ? rawCodec : 'auto';
     return AppSettings(
       themeMode: mode,
       accent: OndaAccent.fromKey(json['accent'] as String?),
@@ -225,6 +302,23 @@ class AppSettings {
       ),
       autoFetchSubtitles: (json['autoFetchSubtitles'] as bool?) ?? true,
       mlKitWifiOnly: (json['mlKitWifiOnly'] as bool?) ?? true,
+      videoWifiQuality:
+          VideoQualityPref.fromKey(json['videoWifiQuality'] as String?),
+      videoCellularQuality: json['videoCellularQuality'] != null
+          ? VideoQualityPref.fromKey(json['videoCellularQuality'] as String?)
+          : VideoQualityPref.p360,
+      videoPreferCodec: codec,
+      videoSkipSeconds:
+          ((json['videoSkipSeconds'] as num?)?.toInt() ?? 10).clamp(5, 60),
+      subtitleFontSize:
+          ((json['subtitleFontSize'] as num?)?.toDouble() ?? 16.0)
+              .clamp(12.0, 28.0),
+      subtitleBgOpacity:
+          ((json['subtitleBgOpacity'] as num?)?.toDouble() ?? 0.72)
+              .clamp(0.0, 1.0),
+      wifiOnlyAutoRetry: (json['wifiOnlyAutoRetry'] as bool?) ?? false,
+      autoBackupEnabled: (json['autoBackupEnabled'] as bool?) ?? true,
+      sponsorBlockCategories: _parseSponsorBlock(json['sponsorBlockCategories']),
     );
   }
 }

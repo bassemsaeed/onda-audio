@@ -353,6 +353,8 @@ class YoutubeExtractorEngine {
                 durationSec = durationSec,
             )
 
+            val videoPlaybackOptions = buildVideoPlaybackOptions(info)
+
             // Build fallback list strictly from the same original-track pool FIRST so we never
             // accidentally fall back into an auto-dubbed Arabic/foreign track!
             val candidates = mutableListOf<Map<String, String>>()
@@ -395,6 +397,7 @@ class YoutubeExtractorEngine {
                 "audioStreams" to audioStreams,
                 "audioTracks" to audioTracks,
                 "videoStreams" to videoStreams,
+                "videoPlaybackOptions" to videoPlaybackOptions,
                 "chapters" to chapters,
             )
         }
@@ -539,6 +542,73 @@ class YoutubeExtractorEngine {
         return merged.entries
             .sortedByDescending { it.key }
             .map { it.value }
+    }
+
+    /**
+     * Exposes adaptive video-only streams (H.264, VP9, AV1) and progressive muxed
+     * streams for [OndaVideoActivity] live quality & codec switching with `MergingMediaSource`.
+     */
+    private fun buildVideoPlaybackOptions(info: StreamInfo): List<Map<String, Any?>> {
+        val out = mutableListOf<Map<String, Any?>>()
+        val seen = HashSet<String>()
+
+        fun addStream(
+            s: org.schabi.newpipe.extractor.stream.VideoStream,
+            isVideoOnly: Boolean,
+        ) {
+            val url = s.content?.takeIf { it.isNotBlank() } ?: return
+            val h = parseResolutionHeight(s.resolution)
+            if (h !in 144..2160) return
+            val rawCodec = s.itagItem?.codec?.lowercase(Locale.US).orEmpty()
+            val codecFamily = when {
+                rawCodec.startsWith("avc") || rawCodec.contains("h264") -> "h264"
+                rawCodec.startsWith("vp9") || rawCodec.startsWith("vp09") -> "vp9"
+                rawCodec.startsWith("av01") || rawCodec.contains("av1") -> "av1"
+                (s.format?.mimeType?.lowercase(Locale.US).orEmpty()).contains("webm") -> "vp9"
+                else -> "h264"
+            }
+            val key = "${h}_${codecFamily}_${if (isVideoOnly) "vo" else "mx"}"
+            if (!seen.add(key)) return
+            val fps = s.fps.takeIf { it > 0 } ?: 30
+            val bitrateKbps = ((s.itagItem?.averageBitrate ?: s.itagItem?.bitrate ?: 0) / 1000)
+                .takeIf { it > 0 } ?: approxVideoBitrateKbps(h)
+            val mime = s.format?.mimeType?.takeIf { it.isNotBlank() }
+                ?: if (codecFamily == "h264") "video/mp4" else "video/webm"
+            out.add(
+                mapOf(
+                    "url" to url,
+                    "height" to h,
+                    "resolution" to (s.resolution ?: "${h}p"),
+                    "codec" to codecFamily,
+                    "fps" to fps,
+                    "bitrateKbps" to bitrateKbps,
+                    "mimeType" to mime,
+                    "isVideoOnly" to isVideoOnly,
+                ),
+            )
+        }
+
+        // Highest-bitrate per (height, codecFamily) first
+        info.videoOnlyStreams
+            .sortedByDescending { it.itagItem?.bitrate ?: 0 }
+            .forEach { addStream(it, isVideoOnly = true) }
+
+        info.videoStreams
+            .sortedByDescending { it.itagItem?.bitrate ?: 0 }
+            .forEach { addStream(it, isVideoOnly = false) }
+
+        return out.sortedWith(
+            compareByDescending<Map<String, Any?>> { (it["height"] as? Int) ?: 0 }
+                .thenByDescending { (it["isVideoOnly"] as? Boolean) == true }
+                .thenBy {
+                    when (it["codec"] as? String) {
+                        "h264" -> 0
+                        "vp9" -> 1
+                        "av1" -> 2
+                        else -> 3
+                    }
+                },
+        )
     }
 
     private fun approxVideoBitrateKbps(height: Int): Int = when {

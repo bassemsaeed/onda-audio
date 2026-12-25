@@ -710,12 +710,229 @@ class SettingsScreen extends ConsumerWidget {
           const SizedBox(height: 22),
 
           // -----------------------------------------------------------------
-          // LISTS & BACKUP ON DISK
+          // VIDEO PLAYER & SPONSORBLOCK
           // -----------------------------------------------------------------
-          const _SectionHeader(label: 'Lists & Disk Backup'),
+          const _SectionHeader(label: 'Video & SponsorBlock'),
           _GroupedTile(
             index: 0,
             count: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Auto Quality (Wi-Fi)', style: text.titleSmall),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: VideoQualityPref.values.map((q) {
+                    return ChoiceChip(
+                      label: Text(q.label),
+                      selected: settings.videoWifiQuality == q,
+                      onSelected: (_) {
+                        HapticFeedback.selectionClick();
+                        notifier.setVideoWifiQuality(q);
+                      },
+                    );
+                  }).toList(growable: false),
+                ),
+                const SizedBox(height: 12),
+                Text('Auto Quality (Mobile Data)', style: text.titleSmall),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: VideoQualityPref.values.map((q) {
+                    return ChoiceChip(
+                      label: Text(q.label),
+                      selected: settings.videoCellularQuality == q,
+                      onSelected: (_) {
+                        HapticFeedback.selectionClick();
+                        notifier.setVideoCellularQuality(q);
+                      },
+                    );
+                  }).toList(growable: false),
+                ),
+                const SizedBox(height: 12),
+                Text('Preferred Codec', style: text.titleSmall),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: const [
+                    ('auto', 'Auto'),
+                    ('h264', 'H.264'),
+                    ('vp9', 'VP9 / AV1'),
+                  ].map((entry) {
+                    return ChoiceChip(
+                      label: Text(entry.$2),
+                      selected: settings.videoPreferCodec == entry.$1,
+                      onSelected: (_) {
+                        HapticFeedback.selectionClick();
+                        notifier.setVideoPreferCodec(entry.$1);
+                      },
+                    );
+                  }).toList(growable: false),
+                ),
+              ],
+            ),
+          ),
+          _GroupedTile(
+            index: 1,
+            count: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Double-Tap Skip', style: text.titleSmall),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: const [5, 10, 15, 30].map((sec) {
+                    return ChoiceChip(
+                      label: Text('${sec}s'),
+                      selected: settings.videoSkipSeconds == sec,
+                      onSelected: (_) {
+                        HapticFeedback.selectionClick();
+                        notifier.setVideoSkipSeconds(sec);
+                      },
+                    );
+                  }).toList(growable: false),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Text('Subtitle Size', style: text.titleSmall),
+                    const Spacer(),
+                    Text(
+                      '${settings.subtitleFontSize.round()} sp',
+                      style: text.labelSmall,
+                    ),
+                  ],
+                ),
+                Slider(
+                  value: settings.subtitleFontSize,
+                  min: 12,
+                  max: 28,
+                  divisions: 8,
+                  onChanged: (v) => notifier.setSubtitleFontSize(v),
+                ),
+                Row(
+                  children: [
+                    Text('Subtitle Background', style: text.titleSmall),
+                    const Spacer(),
+                    Text(
+                      '${(settings.subtitleBgOpacity * 100).round()}%',
+                      style: text.labelSmall,
+                    ),
+                  ],
+                ),
+                Slider(
+                  value: settings.subtitleBgOpacity,
+                  min: 0.0,
+                  max: 1.0,
+                  divisions: 10,
+                  onChanged: (v) => notifier.setSubtitleBgOpacity(v),
+                ),
+              ],
+            ),
+          ),
+          _GroupedTile(
+            index: 2,
+            count: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('SponsorBlock', style: text.titleSmall),
+                const SizedBox(height: 10),
+                ...const [
+                  ('sponsor', 'Sponsor'),
+                  ('intro', 'Intro'),
+                  ('outro', 'Outro'),
+                  ('selfpromo', 'Self-Promo'),
+                  ('interaction', 'Reminders'),
+                ].map((cat) {
+                  final mode =
+                      settings.sponsorBlockCategories[cat.$1] ?? 'off';
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(cat.$2, style: text.labelMedium),
+                        const SizedBox(height: 5),
+                        SizedBox(
+                          width: double.infinity,
+                          child: SegmentedButton<String>(
+                            showSelectedIcon: false,
+                            segments: const [
+                              ButtonSegment(value: 'off', label: Text('Off')),
+                              ButtonSegment(
+                                value: 'prompt',
+                                label: Text('Prompt'),
+                              ),
+                              ButtonSegment(
+                                value: 'autoSkip',
+                                label: Text('Auto'),
+                              ),
+                            ],
+                            selected: {mode},
+                            onSelectionChanged: (set) {
+                              HapticFeedback.selectionClick();
+                              notifier.setSponsorBlockMode(cat.$1, set.first);
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 22),
+
+          // -----------------------------------------------------------------
+          // LISTS & BACKUP ON DISK
+          // -----------------------------------------------------------------
+          const _SectionHeader(label: 'Backup & Auto-Save'),
+          _GroupedTile(
+            index: 0,
+            count: 5,
+            child: SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Auto-Retry on Wi-Fi', style: text.titleSmall),
+              subtitle: Text(
+                'Resume paused & failed downloads when connected to Wi-Fi',
+                style: text.bodySmall,
+              ),
+              value: settings.wifiOnlyAutoRetry,
+              onChanged: (v) {
+                HapticFeedback.selectionClick();
+                notifier.setWifiOnlyAutoRetry(v);
+              },
+            ),
+          ),
+          _GroupedTile(
+            index: 1,
+            count: 5,
+            child: SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Auto-Backup to Disk', style: text.titleSmall),
+              subtitle: Text(
+                'Mirror JSON v2 to Downloads/Onda/backups/ across updates',
+                style: text.bodySmall,
+              ),
+              value: settings.autoBackupEnabled,
+              onChanged: (v) {
+                HapticFeedback.selectionClick();
+                notifier.setAutoBackupEnabled(v);
+              },
+            ),
+          ),
+          _GroupedTile(
+            index: 2,
+            count: 5,
             child: Row(
               children: [
                 Container(
@@ -736,9 +953,9 @@ class SettingsScreen extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Save Lists to Disk', style: text.titleSmall),
+                      Text('Export Backup (JSON v2)', style: text.titleSmall),
                       Text(
-                        '$listsCount lists · $bookmarksCount moments (JSON)',
+                        '$listsCount lists · $bookmarksCount moments · settings & queue',
                         style: text.labelSmall,
                       ),
                     ],
@@ -748,14 +965,14 @@ class SettingsScreen extends ConsumerWidget {
                   onPressed: () async {
                     HapticFeedback.mediumImpact();
                     try {
-                      final content = notifier.buildBackupJson();
+                      final content = await notifier.buildBackupJsonAsync();
                       final now = DateTime.now();
                       final stamp =
                           '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
                       final savedUri = await ref
                           .read(nativeBridgeProvider)
                           .exportBackupJson(
-                            fileName: 'onda_lists_$stamp.json',
+                            fileName: 'onda_backup_$stamp.json',
                             content: content,
                           );
                       if (!context.mounted) return;
@@ -775,8 +992,8 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
           _GroupedTile(
-            index: 1,
-            count: 3,
+            index: 3,
+            count: 5,
             child: Row(
               children: [
                 Container(
@@ -797,13 +1014,31 @@ class SettingsScreen extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Import Lists from Disk', style: text.titleSmall),
+                      Text('Restore Backup', style: text.titleSmall),
                       Text(
-                        'Restore JSON backup without losing existing items',
+                        'Import JSON v1/v2 or latest auto-backup',
                         style: text.labelSmall,
                       ),
                     ],
                   ),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    HapticFeedback.selectionClick();
+                    try {
+                      final count = await notifier.restoreLatestAutoBackup();
+                      if (!context.mounted) return;
+                      showSnack(
+                        count != null
+                            ? 'Restored auto-backup ($count lists)'
+                            : 'No auto-backup found on disk',
+                      );
+                    } catch (e) {
+                      if (!context.mounted) return;
+                      showSnack('Restore failed: $e');
+                    }
+                  },
+                  child: const Text('Auto'),
                 ),
                 FilledButton.tonal(
                   onPressed: () async {
@@ -821,14 +1056,14 @@ class SettingsScreen extends ConsumerWidget {
                       showSnack('Import failed: $e');
                     }
                   },
-                  child: const Text('Import'),
+                  child: const Text('File'),
                 ),
               ],
             ),
           ),
           _GroupedTile(
-            index: 2,
-            count: 3,
+            index: 4,
+            count: 5,
             child: InkWell(
               borderRadius: BorderRadius.circular(14),
               onTap: () => _confirmReset(context, ref),
@@ -863,7 +1098,7 @@ class SettingsScreen extends ConsumerWidget {
                   children: [
                     Text('Onda', style: text.titleMedium),
                     const Spacer(),
-                    Text('v1.6.1', style: text.labelMedium),
+                    Text('v1.7.0', style: text.labelMedium),
                   ],
                 ),
                 const SizedBox(height: 8),

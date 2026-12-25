@@ -15,23 +15,83 @@ import '../../../settings/presentation/screens/settings_screen.dart';
 import '../../domain/media_models.dart';
 import '../providers/media_providers.dart';
 import 'channel_screen.dart';
+import 'following_feed_screen.dart';
 
 /// Personal Library tab in Material 3 Expressive style:
-/// tonal pinned bento grid, working cross-track bookmarks, and grouped lists.
-class LibraryScreen extends ConsumerWidget {
+/// instant search across lists/history/channels/moments+notes, unified
+/// following feed, tonal pinned bento grid, and grouped lists.
+class LibraryScreen extends ConsumerStatefulWidget {
   const LibraryScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<LibraryScreen> createState() => _LibraryScreenState();
+}
+
+class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final c = context.onda;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final lists = ref.watch(mediaListsProvider);
-    final bookmarks = ref.watch(bookmarksProvider);
-    final history = ref.watch(watchHistoryProvider);
-    final followed = ref.watch(followedChannelsProvider);
+    final allLists = ref.watch(mediaListsProvider);
+    final allBookmarks = ref.watch(bookmarksProvider);
+    final allHistory = ref.watch(watchHistoryProvider);
+    final allFollowed = ref.watch(followedChannelsProvider);
     final batch = ref.watch(listBatchProvider);
 
+    final q = _query.trim().toLowerCase();
+    final lists = q.isEmpty
+        ? allLists
+        : allLists
+            .where(
+              (l) =>
+                  l.name.toLowerCase().contains(q) ||
+                  l.items.any(
+                    (it) =>
+                        it.title.toLowerCase().contains(q) ||
+                        it.channel.toLowerCase().contains(q),
+                  ),
+            )
+            .toList(growable: false);
+    final bookmarks = q.isEmpty
+        ? allBookmarks
+        : allBookmarks
+            .where(
+              (b) =>
+                  b.label.toLowerCase().contains(q) ||
+                  b.note.toLowerCase().contains(q) ||
+                  (b.track?.title.toLowerCase().contains(q) ?? false),
+            )
+            .toList(growable: false);
+    final history = q.isEmpty
+        ? allHistory
+        : allHistory
+            .where(
+              (h) =>
+                  h.item.title.toLowerCase().contains(q) ||
+                  h.item.channel.toLowerCase().contains(q),
+            )
+            .toList(growable: false);
+    final followed = q.isEmpty
+        ? allFollowed
+        : allFollowed
+            .where((ch) => ch.name.toLowerCase().contains(q))
+            .toList(growable: false);
+
     final pinned = lists.where((l) => l.pinned).toList(growable: false);
+    final hasAnyLibraryContent = allLists.isNotEmpty ||
+        allBookmarks.isNotEmpty ||
+        allHistory.isNotEmpty ||
+        allFollowed.isNotEmpty;
 
     return Scaffold(
       body: SafeArea(
@@ -43,7 +103,7 @@ class LibraryScreen extends ConsumerWidget {
           slivers: [
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 16, 18),
+                padding: const EdgeInsets.fromLTRB(20, 14, 16, 12),
                 child: Row(
                   children: [
                     Text('Library', style: text.headlineMedium),
@@ -52,8 +112,7 @@ class LibraryScreen extends ConsumerWidget {
                       tooltip: 'Import Playlist URL',
                       onPressed: () => _showImportPlaylistSheet(context),
                       style: IconButton.styleFrom(
-                        backgroundColor:
-                            Theme.of(context).colorScheme.surfaceContainer,
+                        backgroundColor: scheme.surfaceContainer,
                         foregroundColor: c.inkPrimary,
                       ),
                       icon: const Icon(LucideIcons.link, size: 18),
@@ -76,8 +135,7 @@ class LibraryScreen extends ConsumerWidget {
                         );
                       },
                       style: IconButton.styleFrom(
-                        backgroundColor:
-                            Theme.of(context).colorScheme.surfaceContainer,
+                        backgroundColor: scheme.surfaceContainer,
                         foregroundColor: c.inkPrimary,
                       ),
                       icon: const Icon(LucideIcons.settings, size: 19),
@@ -86,6 +144,39 @@ class LibraryScreen extends ConsumerWidget {
                 ),
               ),
             ),
+
+            // Library Search Bar (shown once user has saved content)
+            if (hasAnyLibraryContent)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  child: TextField(
+                    controller: _searchCtrl,
+                    onChanged: (val) => setState(() => _query = val),
+                    decoration: InputDecoration(
+                      hintText: 'Filter lists, history, notes…',
+                      prefixIcon: const Icon(LucideIcons.search, size: 18),
+                      suffixIcon: _query.isNotEmpty
+                          ? IconButton(
+                              tooltip: 'Clear filter',
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() => _query = '');
+                              },
+                              icon: const Icon(LucideIcons.x, size: 16),
+                            )
+                          : null,
+                      isDense: true,
+                      filled: true,
+                      fillColor: scheme.surfaceContainerLow,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(24),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
 
             // Active / Recent Full-List Folder Download Banner
             if (batch != null)
@@ -100,12 +191,25 @@ class LibraryScreen extends ConsumerWidget {
             if (followed.isNotEmpty) ...[
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                  padding: const EdgeInsets.fromLTRB(20, 0, 12, 10),
                   child: Row(
                     children: [
                       Text('Following', style: text.titleLarge),
                       const SizedBox(width: 8),
                       Text('${followed.length}', style: text.labelMedium),
+                      const Spacer(),
+                      TextButton.icon(
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const FollowingFeedScreen(),
+                            ),
+                          );
+                        },
+                        icon: const Icon(LucideIcons.rss, size: 14),
+                        label: const Text('Feed'),
+                      ),
                     ],
                   ),
                 ),
@@ -188,17 +292,53 @@ class LibraryScreen extends ConsumerWidget {
               const SliverToBoxAdapter(child: SizedBox(height: 26)),
             ],
 
-            // Pinned Moments Bookmarks Rail (works for live-searched tracks too!)
+            // Pinned Moments Bookmarks Rail (with Notes + Markdown Export!)
             if (bookmarks.isNotEmpty) ...[
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-                  child: Text('Moments', style: text.titleLarge),
+                  padding: const EdgeInsets.fromLTRB(20, 0, 12, 10),
+                  child: Row(
+                    children: [
+                      Text('Moments', style: text.titleLarge),
+                      const SizedBox(width: 8),
+                      Text('${bookmarks.length}', style: text.labelMedium),
+                      const Spacer(),
+                      TextButton.icon(
+                        onPressed: () async {
+                          HapticFeedback.selectionClick();
+                          final md = ref
+                              .read(bookmarksProvider.notifier)
+                              .exportBookmarksMarkdown();
+                          await Clipboard.setData(ClipboardData(text: md));
+                          final saved = await ref
+                              .read(nativeBridgeProvider)
+                              .saveSubtitleFile(
+                                baseFileName: 'onda_moments_notes',
+                                content: md,
+                                extension: 'txt',
+                                category: 'notes',
+                              );
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                saved != null
+                                    ? 'Notes copied & saved to disk'
+                                    : 'Notes copied (Markdown)',
+                              ),
+                            ),
+                          );
+                        },
+                        icon: const Icon(LucideIcons.copy, size: 13),
+                        label: const Text('Export'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               SliverToBoxAdapter(
                 child: SizedBox(
-                  height: 82,
+                  height: 98,
                   child: ListView.separated(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     scrollDirection: Axis.horizontal,
@@ -235,12 +375,16 @@ class LibraryScreen extends ConsumerWidget {
                     children: [
                       Icon(LucideIcons.listMusic, size: 36, color: c.inkMuted),
                       const SizedBox(height: 12),
-                      Text('No lists yet', style: text.titleMedium),
-                      const SizedBox(height: 12),
-                      FilledButton.tonal(
-                        onPressed: () => _showCreateListSheet(context),
-                        child: const Text('Create List'),
+                      Text(
+                        q.isNotEmpty ? 'No matching lists' : 'No lists yet',
+                        style: text.titleMedium,
                       ),
+                      const SizedBox(height: 12),
+                      if (q.isEmpty)
+                        FilledButton.tonal(
+                          onPressed: () => _showCreateListSheet(context),
+                          child: const Text('Create List'),
+                        ),
                     ],
                   ),
                 ),
@@ -392,6 +536,7 @@ class _BookmarkCard extends ConsumerWidget {
         borderRadius: BorderRadius.circular(22),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
+          onLongPress: () => _editNote(context, ref),
           onTap: () async {
             HapticFeedback.lightImpact();
             final targetTrack = bookmark.track;
@@ -433,30 +578,66 @@ class _BookmarkCard extends ConsumerWidget {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 5),
+                      const SizedBox(height: 4),
                       Text(
                         bookmark.label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: text.titleSmall,
                       ),
+                      if (bookmark.note.isNotEmpty)
+                        Text(
+                          bookmark.note,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.labelSmall?.copyWith(color: c.inkMuted),
+                        ),
                     ],
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Delete bookmark',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () {
-                    HapticFeedback.selectionClick();
-                    ref
-                        .read(bookmarksProvider.notifier)
-                        .deleteBookmark(bookmark.id);
-                  },
-                  icon: Icon(
-                    LucideIcons.x,
-                    size: 15,
-                    color: c.inkMuted,
-                  ),
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Edit note',
+                      visualDensity: VisualDensity.compact,
+                      style: IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        minimumSize: const Size(28, 28),
+                        fixedSize: const Size(28, 28),
+                        padding: EdgeInsets.zero,
+                      ),
+                      onPressed: () => _editNote(context, ref),
+                      icon: Icon(
+                        LucideIcons.pencil,
+                        size: 13,
+                        color: c.inkMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    IconButton(
+                      tooltip: 'Delete bookmark',
+                      visualDensity: VisualDensity.compact,
+                      style: IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        minimumSize: const Size(28, 28),
+                        fixedSize: const Size(28, 28),
+                        padding: EdgeInsets.zero,
+                      ),
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        ref
+                            .read(bookmarksProvider.notifier)
+                            .deleteBookmark(bookmark.id);
+                      },
+                      icon: Icon(
+                        LucideIcons.x,
+                        size: 14,
+                        color: c.inkMuted,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -464,6 +645,54 @@ class _BookmarkCard extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _editNote(BuildContext context, WidgetRef ref) async {
+    final labelCtrl = TextEditingController(text: bookmark.label);
+    final noteCtrl = TextEditingController(text: bookmark.note);
+    try {
+      final saved = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Edit Moment'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: labelCtrl,
+                decoration: const InputDecoration(labelText: 'Label'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: noteCtrl,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: 'Note'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      );
+      if (saved == true) {
+        ref.read(bookmarksProvider.notifier).updateBookmarkNote(
+              bookmark.id,
+              label: labelCtrl.text,
+              note: noteCtrl.text,
+            );
+      }
+    } finally {
+      labelCtrl.dispose();
+      noteCtrl.dispose();
+    }
   }
 }
 

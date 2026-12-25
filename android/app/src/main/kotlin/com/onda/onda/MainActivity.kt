@@ -13,7 +13,9 @@ import androidx.core.content.ContextCompat
 import com.onda.onda.engine.NativeAudioEngine
 import com.onda.onda.engine.NativeDownloadEngine
 import com.onda.onda.engine.OndaDataSaverConfig
+import com.onda.onda.engine.OndaEngineRegistry
 import com.onda.onda.engine.OndaStreamCache
+import com.onda.onda.engine.OndaVideoActivity
 import com.onda.onda.engine.SecureKeyStore
 import com.onda.onda.engine.SubtitleEngine
 import com.onda.onda.engine.YoutubeExtractorEngine
@@ -40,6 +42,7 @@ class MainActivity : FlutterActivity() {
     private var pendingExportResult: SafeResult? = null
     private var pendingImportResult: SafeResult? = null
     private var pendingFolderResult: SafeResult? = null
+    private var pendingVideoResult: SafeResult? = null
     private var pendingSharedUrl: String? = null
     private var intentEventSink: EventChannel.EventSink? = null
 
@@ -198,6 +201,26 @@ class MainActivity : FlutterActivity() {
                     reply.success(null)
                 }
             }
+
+            REQ_VIDEO_PLAYER -> {
+                val reply = pendingVideoResult
+                pendingVideoResult = null
+                if (reply == null) return
+
+                if (resultCode == Activity.RESULT_OK && data != null) {
+                    reply.success(
+                        mapOf(
+                            "positionMs" to data.getLongExtra(OndaVideoActivity.RESULT_POSITION_MS, 0L),
+                            "switchToAudio" to data.getBooleanExtra(OndaVideoActivity.RESULT_SWITCH_TO_AUDIO, false),
+                            "audioTrackKey" to data.getStringExtra(OndaVideoActivity.RESULT_AUDIO_TRACK_KEY),
+                            "speed" to data.getFloatExtra(OndaVideoActivity.RESULT_SPEED, 1.0f).toDouble(),
+                            "completed" to data.getBooleanExtra(OndaVideoActivity.RESULT_COMPLETED, false),
+                        ),
+                    )
+                } else {
+                    reply.success(null)
+                }
+            }
         }
     }
 
@@ -215,10 +238,10 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        youtubeEngine = YoutubeExtractorEngine()
+        youtubeEngine = OndaEngineRegistry.youtubeEngine()
         audioEngine = NativeAudioEngine(this)
         downloadEngine = NativeDownloadEngine(this, youtubeEngine)
-        subtitleEngine = SubtitleEngine(this, youtubeEngine)
+        subtitleEngine = OndaEngineRegistry.subtitleEngine(this)
 
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
@@ -529,6 +552,31 @@ class MainActivity : FlutterActivity() {
                     )
                 }
 
+                "probePartialBytes" -> {
+                    val fileName = call.argument<String>("fileName") ?: ""
+                    val category = call.argument<String>("category") ?: "video"
+                    val folderName = call.argument<String>("folderName")
+                    result.success(downloadEngine.probePartialBytes(fileName, category, folderName))
+                }
+
+                "isWifiConnected" -> {
+                    result.success(downloadEngine.isWifiConnected())
+                }
+
+                "writeAutoBackup" -> {
+                    val content = call.argument<String>("content") ?: ""
+                    result.success(downloadEngine.writeAutoBackup(content))
+                }
+
+                "readAutoBackup" -> {
+                    result.success(downloadEngine.readAutoBackup())
+                }
+
+                "findCompanionSubtitle" -> {
+                    val mediaPath = call.argument<String>("mediaPath") ?: ""
+                    result.success(downloadEngine.findCompanionSubtitle(mediaPath))
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -705,6 +753,81 @@ class MainActivity : FlutterActivity() {
                 }
             },
         )
+
+        // 7. Native Media3 ad-free fullscreen video player channel
+        MethodChannel(messenger, CHANNEL_VIDEO).setMethodCallHandler { call, result ->
+            val reply = safeReply(result)
+            when (call.method) {
+                "openVideo" -> {
+                    pendingVideoResult?.success(null)
+                    pendingVideoResult = reply
+                    val intent = Intent(this, OndaVideoActivity::class.java).apply {
+                        putExtra(OndaVideoActivity.EXTRA_VIDEO_ID, call.argument<String>("videoId") ?: "")
+                        putExtra(OndaVideoActivity.EXTRA_TITLE, call.argument<String>("title") ?: "Onda Video")
+                        putExtra(OndaVideoActivity.EXTRA_CHANNEL, call.argument<String>("channel") ?: "")
+                        putExtra(OndaVideoActivity.EXTRA_IS_LOCAL, call.argument<Boolean>("isLocal") ?: false)
+                        putExtra(OndaVideoActivity.EXTRA_LOCAL_PATH, call.argument<String>("localPath"))
+                        putExtra(OndaVideoActivity.EXTRA_COMPANION_SRT, call.argument<String>("companionSrt"))
+                        putExtra(
+                            OndaVideoActivity.EXTRA_POSITION_MS,
+                            (call.argument<Number>("positionMs") ?: 0L).toLong(),
+                        )
+                        putExtra(
+                            OndaVideoActivity.EXTRA_SPEED,
+                            (call.argument<Number>("speed") ?: 1.0).toFloat(),
+                        )
+                        putExtra(
+                            OndaVideoActivity.EXTRA_PREAMP_DB,
+                            call.argument<Int>("preampDb") ?: 0,
+                        )
+                        putExtra(
+                            OndaVideoActivity.EXTRA_AUDIO_TRACK_KEY,
+                            call.argument<String>("audioTrackKey") ?: "",
+                        )
+                        putExtra(
+                            OndaVideoActivity.EXTRA_WIFI_MAX_HEIGHT,
+                            call.argument<Int>("wifiMaxHeight") ?: 720,
+                        )
+                        putExtra(
+                            OndaVideoActivity.EXTRA_CELLULAR_MAX_HEIGHT,
+                            call.argument<Int>("cellularMaxHeight") ?: 360,
+                        )
+                        putExtra(
+                            OndaVideoActivity.EXTRA_PREFER_CODEC,
+                            call.argument<String>("preferCodec") ?: "auto",
+                        )
+                        putExtra(
+                            OndaVideoActivity.EXTRA_SKIP_SECONDS,
+                            call.argument<Int>("skipSeconds") ?: 10,
+                        )
+                        putExtra(
+                            OndaVideoActivity.EXTRA_SUBTITLE_LANG,
+                            call.argument<String>("subtitleLang") ?: "ar",
+                        )
+                        putExtra(
+                            OndaVideoActivity.EXTRA_SUBTITLE_FONT_SIZE,
+                            (call.argument<Number>("subtitleFontSize") ?: 16.0).toFloat(),
+                        )
+                        putExtra(
+                            OndaVideoActivity.EXTRA_SUBTITLE_BG_OPACITY,
+                            (call.argument<Number>("subtitleBgOpacity") ?: 0.72).toFloat(),
+                        )
+                        putExtra(
+                            OndaVideoActivity.EXTRA_SPONSORBLOCK_JSON,
+                            call.argument<String>("sponsorBlockJson") ?: "{}",
+                        )
+                    }
+                    runCatching {
+                        startActivityForResult(intent, REQ_VIDEO_PLAYER)
+                    }.onFailure { e ->
+                        pendingVideoResult = null
+                        reply.error("VIDEO_PLAYER_ERROR", e.message)
+                    }
+                }
+
+                else -> result.notImplemented()
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -713,6 +836,7 @@ class MainActivity : FlutterActivity() {
         pendingExportResult = null
         pendingImportResult = null
         pendingFolderResult = null
+        pendingVideoResult = null
         intentEventSink = null
         if (::audioEngine.isInitialized) audioEngine.release()
         if (::downloadEngine.isInitialized) downloadEngine.release()
@@ -724,6 +848,7 @@ class MainActivity : FlutterActivity() {
         private const val REQ_EXPORT_BACKUP = 1002
         private const val REQ_IMPORT_BACKUP = 1003
         private const val REQ_PICK_FOLDER = 1004
+        private const val REQ_VIDEO_PLAYER = 1005
 
         private const val CHANNEL_YOUTUBE = "com.onda.app/youtube"
         private const val CHANNEL_PLAYER = "com.onda.app/player"
@@ -734,5 +859,6 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL_SUBTITLES = "com.onda.app/subtitles"
         private const val CHANNEL_INTENTS = "com.onda.app/intents"
         private const val CHANNEL_INTENT_EVENTS = "com.onda.app/intent_events"
+        private const val CHANNEL_VIDEO = "com.onda.app/video"
     }
 }
