@@ -607,12 +607,28 @@ class _CompletedVaultTile extends ConsumerWidget {
         borderRadius: expressiveGroupRadius(index, count),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () {
+          onTap: () async {
             HapticFeedback.lightImpact();
             if (task.format == DownloadFormat.video) {
-              ref.read(audioPlayerProvider.notifier).openInVideoPlayer(offlineTask: task);
+              try {
+                final res = await ref
+                    .read(audioPlayerProvider.notifier)
+                    .openInVideoPlayer(offlineTask: task);
+                if (!context.mounted) return;
+                final err = res?.error;
+                if (err != null && err.isNotEmpty) {
+                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                    SnackBar(content: Text('Video error: $err')),
+                  );
+                }
+              } catch (e) {
+                if (!context.mounted) return;
+                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                  SnackBar(content: Text('$e')),
+                );
+              }
             } else {
-              ref.read(audioPlayerProvider.notifier).playOfflineTask(task);
+              await ref.read(audioPlayerProvider.notifier).playOfflineTask(task);
             }
           },
           child: Padding(

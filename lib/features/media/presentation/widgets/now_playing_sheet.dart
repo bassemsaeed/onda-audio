@@ -209,7 +209,14 @@ class NowPlayingSheet extends ConsumerWidget {
                           onTap: () async {
                             HapticFeedback.lightImpact();
                             try {
-                              await notifier.openInVideoPlayer();
+                              final res = await notifier.openInVideoPlayer();
+                              if (!context.mounted) return;
+                              final err = res?.error;
+                              if (err != null && err.isNotEmpty) {
+                                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                                  SnackBar(content: Text('Video error: $err')),
+                                );
+                              }
                             } catch (e) {
                               if (!context.mounted) return;
                               ScaffoldMessenger.maybeOf(context)?.showSnackBar(

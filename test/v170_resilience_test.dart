@@ -895,6 +895,17 @@ void main() {
       expect(PlaybackSession.fromJson({'queue': 'bad'}), isNull);
       expect(PlaybackSession.fromJson({'queue': []}), isNull);
     });
+
+    test('VideoPlayerResult parses caught native error cleanly', () {
+      final res = VideoPlayerResult.fromNativeMap({
+        'positionMs': 4200,
+        'switchToAudio': false,
+        'speed': 1.0,
+        'error': 'NullPointerException: simulated',
+      });
+      expect(res.positionMs, 4200);
+      expect(res.error, 'NullPointerException: simulated');
+    });
   });
 
   group('UI Verification: Vault muxing state & Library Search', () {

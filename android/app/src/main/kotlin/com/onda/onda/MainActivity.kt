@@ -215,6 +215,7 @@ class MainActivity : FlutterActivity() {
                             "audioTrackKey" to data.getStringExtra(OndaVideoActivity.RESULT_AUDIO_TRACK_KEY),
                             "speed" to data.getFloatExtra(OndaVideoActivity.RESULT_SPEED, 1.0f).toDouble(),
                             "completed" to data.getBooleanExtra(OndaVideoActivity.RESULT_COMPLETED, false),
+                            "error" to data.getStringExtra(OndaVideoActivity.RESULT_ERROR),
                         ),
                     )
                 } else {
@@ -778,7 +779,7 @@ class MainActivity : FlutterActivity() {
                         )
                         putExtra(
                             OndaVideoActivity.EXTRA_PREAMP_DB,
-                            call.argument<Int>("preampDb") ?: 0,
+                            (call.argument<Number>("preampDb") ?: 0).toInt(),
                         )
                         putExtra(
                             OndaVideoActivity.EXTRA_AUDIO_TRACK_KEY,
@@ -786,11 +787,11 @@ class MainActivity : FlutterActivity() {
                         )
                         putExtra(
                             OndaVideoActivity.EXTRA_WIFI_MAX_HEIGHT,
-                            call.argument<Int>("wifiMaxHeight") ?: 720,
+                            (call.argument<Number>("wifiMaxHeight") ?: 720).toInt(),
                         )
                         putExtra(
                             OndaVideoActivity.EXTRA_CELLULAR_MAX_HEIGHT,
-                            call.argument<Int>("cellularMaxHeight") ?: 360,
+                            (call.argument<Number>("cellularMaxHeight") ?: 360).toInt(),
                         )
                         putExtra(
                             OndaVideoActivity.EXTRA_PREFER_CODEC,
@@ -798,7 +799,7 @@ class MainActivity : FlutterActivity() {
                         )
                         putExtra(
                             OndaVideoActivity.EXTRA_SKIP_SECONDS,
-                            call.argument<Int>("skipSeconds") ?: 10,
+                            (call.argument<Number>("skipSeconds") ?: 10).toInt(),
                         )
                         putExtra(
                             OndaVideoActivity.EXTRA_SUBTITLE_LANG,

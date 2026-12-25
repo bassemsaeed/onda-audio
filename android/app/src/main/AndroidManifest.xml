@@ -53,10 +53,11 @@
         <activity
             android:name=".engine.OndaVideoActivity"
             android:exported="false"
+            android:resizeableActivity="true"
             android:supportsPictureInPicture="true"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" />
+            android:theme="@style/OndaVideoTheme" />
         <!-- Background Media3 MediaSessionService for lock-screen & screen-off audio -->
         <service
             android:name=".engine.OndaPlaybackService"

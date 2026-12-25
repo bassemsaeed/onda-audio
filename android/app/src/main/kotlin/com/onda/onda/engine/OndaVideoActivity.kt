@@ -22,6 +22,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
+import android.util.Log
 import android.util.Rational
 import android.util.TypedValue
 import android.view.GestureDetector
@@ -35,6 +36,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -234,53 +236,60 @@ class OndaVideoActivity : Activity() {
 
     private val tickerRunnable = object : Runnable {
         override fun run() {
-            val p = player ?: return
-            val pos = p.currentPosition.coerceAtLeast(0L)
-            val dur = p.duration.let { if (it == C.TIME_UNSET) 0L else it }.coerceAtLeast(0L)
-            val buf = p.bufferedPosition.coerceAtLeast(0L)
+            if (isFinishing || isDestroyed) return
+            try {
+                val p = player ?: return
+                val pos = p.currentPosition.coerceAtLeast(0L)
+                val dur = p.duration.let { if (it == C.TIME_UNSET) 0L else it }.coerceAtLeast(0L)
+                val buf = p.bufferedPosition.coerceAtLeast(0L)
 
-            if (gestureMode != GESTURE_SEEK) {
-                currentTimeView.text = formatDuration(pos)
-                totalTimeView.text = formatDuration(dur)
-                seekBar.updateState(
-                    positionMs = pos,
-                    bufferedMs = buf,
-                    durationMs = dur,
-                    segments = sponsorSegments,
-                    chapterPositionsMs = chapters.map { it.startMs },
-                    loopAMs = loopAMs,
-                    loopBMs = loopBMs,
-                )
+                if (gestureMode != GESTURE_SEEK) {
+                    currentTimeView.text = formatDuration(pos)
+                    totalTimeView.text = formatDuration(dur)
+                    seekBar.updateState(
+                        positionMs = pos,
+                        bufferedMs = buf,
+                        durationMs = dur,
+                        segments = sponsorSegments,
+                        chapterPositionsMs = chapters.map { it.startMs },
+                        loopAMs = loopAMs,
+                        loopBMs = loopBMs,
+                    )
+                }
+
+                // A-B loop check
+                val a = loopAMs
+                val b = loopBMs
+                if (a != null && b != null && b > a + 500L && pos >= b) {
+                    p.seekTo(a)
+                }
+
+                // Sleep timer check
+                if (sleepTimerDeadlineMs > 0L && System.currentTimeMillis() >= sleepTimerDeadlineMs) {
+                    sleepTimerDeadlineMs = 0L
+                    p.pause()
+                    showGesturePill("Sleep timer ended", autoHideMs = 2500L)
+                }
+
+                // SponsorBlock check
+                if (!isLocal && sponsorSegments.isNotEmpty() && p.isPlaying) {
+                    checkSponsorBlock(pos, p)
+                }
+
+                // Live subtitle update
+                updateSubtitleOverlay(pos)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Ticker error", t)
             }
-
-            // A-B loop check
-            val a = loopAMs
-            val b = loopBMs
-            if (a != null && b != null && b > a + 500L && pos >= b) {
-                p.seekTo(a)
+            if (!isFinishing && !isDestroyed) {
+                mainHandler.postDelayed(this, 250L)
             }
-
-            // Sleep timer check
-            if (sleepTimerDeadlineMs > 0L && System.currentTimeMillis() >= sleepTimerDeadlineMs) {
-                sleepTimerDeadlineMs = 0L
-                p.pause()
-                showGesturePill("Sleep timer ended", autoHideMs = 2500L)
-            }
-
-            // SponsorBlock check
-            if (!isLocal && sponsorSegments.isNotEmpty() && p.isPlaying) {
-                checkSponsorBlock(pos, p)
-            }
-
-            // Live subtitle update
-            updateSubtitleOverlay(pos)
-
-            mainHandler.postDelayed(this, 250L)
         }
     }
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (isFinishing || isDestroyed || !::bufferingSpinner.isInitialized) return
             bufferingSpinner.visibility =
                 if (playbackState == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
             if (playbackState == Player.STATE_ENDED) {
@@ -292,6 +301,7 @@ class OndaVideoActivity : Activity() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isFinishing || isDestroyed || !::playPauseBtn.isInitialized) return
             updatePlayPauseGlyph()
             if (isPlaying) {
                 scheduleHudAutoHide()
@@ -301,14 +311,19 @@ class OndaVideoActivity : Activity() {
         }
 
         override fun onVideoSizeChanged(size: VideoSize) {
+            if (isFinishing || isDestroyed || !::rootLayout.isInitialized) return
             if (size.width > 0 && size.height > 0) {
                 videoWidth = size.width
                 videoHeight = size.height
-                applyAspectMode()
+                rootLayout.post {
+                    if (!isFinishing && !isDestroyed) applyAspectMode()
+                }
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            Log.e(TAG, "Media3 player error: ${error.errorCodeName}", error)
+            if (isFinishing || isDestroyed || !::bufferingSpinner.isInitialized) return
             bufferingSpinner.visibility = View.GONE
             if (!isLocal && failedFallbackCount < 3) {
                 failedFallbackCount++
@@ -324,7 +339,7 @@ class OndaVideoActivity : Activity() {
                     return
                 }
             }
-            showGesturePill("Playback error — tap Audio to switch", autoHideMs = 3500L)
+            showGesturePill("Stream error — tap Audio to switch", autoHideMs = 3500L)
             setHudVisible(true)
         }
     }
@@ -343,17 +358,33 @@ class OndaVideoActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        hideSystemBars()
+        try {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            parseLaunchExtras(intent)
+            buildUi()
+            // CRITICAL: hideSystemBars() uses window.insetsController on API 30+,
+            // which MUST only run AFTER setContentView(rootLayout) attaches DecorView!
+            rootLayout.post {
+                if (!isFinishing && !isDestroyed) {
+                    hideSystemBars()
+                }
+            }
+            initGestures()
+            initPlayer()
 
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        parseLaunchExtras(intent)
-        buildUi()
-        initGestures()
-        initPlayer()
-
-        mainHandler.post(tickerRunnable)
-        loadInitialMedia()
+            mainHandler.post(tickerRunnable)
+            loadInitialMedia()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Video player failed to initialize", t)
+            val data = Intent().apply {
+                putExtra(RESULT_POSITION_MS, resumePositionMs)
+                putExtra(RESULT_SWITCH_TO_AUDIO, false)
+                putExtra(RESULT_ERROR, "${t.javaClass.simpleName}: ${t.message ?: "Video failed to open"}")
+            }
+            setResult(Activity.RESULT_OK, data)
+            finish()
+        }
     }
 
     private fun parseLaunchExtras(src: Intent) {
@@ -364,7 +395,9 @@ class OndaVideoActivity : Activity() {
         localPath = src.getStringExtra(EXTRA_LOCAL_PATH)
         companionSrtPath = src.getStringExtra(EXTRA_COMPANION_SRT)
         resumePositionMs = src.getLongExtra(EXTRA_POSITION_MS, 0L).coerceAtLeast(0L)
-        playbackSpeed = src.getFloatExtra(EXTRA_SPEED, 1.0f).coerceIn(0.5f, 2.5f)
+        playbackSpeed = src.getFloatExtra(EXTRA_SPEED, 1.0f)
+            .let { if (it.isNaN() || it.isInfinite()) 1.0f else it }
+            .coerceIn(0.5f, 2.5f)
         preampDb = src.getIntExtra(EXTRA_PREAMP_DB, 0).coerceIn(0, 9)
         preferredAudioTrackKey = src.getStringExtra(EXTRA_AUDIO_TRACK_KEY).orEmpty()
         wifiMaxHeight = src.getIntExtra(EXTRA_WIFI_MAX_HEIGHT, 720).coerceIn(144, 2160)
@@ -372,8 +405,12 @@ class OndaVideoActivity : Activity() {
         preferCodec = src.getStringExtra(EXTRA_PREFER_CODEC)?.lowercase(Locale.US) ?: "auto"
         skipSeconds = src.getIntExtra(EXTRA_SKIP_SECONDS, 10).coerceIn(5, 60)
         subtitleTargetLang = src.getStringExtra(EXTRA_SUBTITLE_LANG)?.ifBlank { "ar" } ?: "ar"
-        subtitleFontSizeSp = src.getFloatExtra(EXTRA_SUBTITLE_FONT_SIZE, 16f).coerceIn(12f, 28f)
-        subtitleBgOpacity = src.getFloatExtra(EXTRA_SUBTITLE_BG_OPACITY, 0.72f).coerceIn(0f, 1f)
+        subtitleFontSizeSp = src.getFloatExtra(EXTRA_SUBTITLE_FONT_SIZE, 16f)
+            .let { if (it.isNaN() || it.isInfinite()) 16f else it }
+            .coerceIn(12f, 28f)
+        subtitleBgOpacity = src.getFloatExtra(EXTRA_SUBTITLE_BG_OPACITY, 0.72f)
+            .let { if (it.isNaN() || it.isInfinite()) 0.72f else it }
+            .coerceIn(0f, 1f)
         val sbJson = src.getStringExtra(EXTRA_SPONSORBLOCK_JSON).orEmpty()
         sponsorBlockModes = parseSponsorBlockModes(sbJson)
     }
@@ -642,7 +679,14 @@ class OndaVideoActivity : Activity() {
         timeSeekRow.addView(totalTimeView)
         bottomBar.addView(timeSeekRow)
 
-        // Quick action chips row
+        // Quick action chips row (horizontally scrollable on narrow portrait screens)
+        val chipScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
         val chipRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -668,7 +712,8 @@ class OndaVideoActivity : Activity() {
         chipRow.addView(abChip)
         chipRow.addView(space(dp(6)))
         chipRow.addView(rotateChip)
-        bottomBar.addView(chipRow)
+        chipScroll.addView(chipRow)
+        bottomBar.addView(chipScroll)
 
         hudOverlay.addView(bottomBar)
         rootLayout.addView(hudOverlay)
@@ -896,6 +941,7 @@ class OndaVideoActivity : Activity() {
             try {
                 val yt = OndaEngineRegistry.youtubeEngine()
                 val resolved = yt.resolveStreams(videoId)
+                if (isFinishing || isDestroyed) return@launch
 
                 @Suppress("UNCHECKED_CAST")
                 val rawVideoOpts = (resolved["videoPlaybackOptions"] as? List<Map<String, Any?>>).orEmpty()
@@ -903,11 +949,11 @@ class OndaVideoActivity : Activity() {
                     val url = m["url"] as? String ?: return@mapNotNull null
                     VideoOption(
                         url = url,
-                        height = (m["height"] as? Int) ?: 0,
+                        height = (m["height"] as? Number)?.toInt() ?: 0,
                         resolution = (m["resolution"] as? String) ?: "Auto",
                         codec = (m["codec"] as? String) ?: "h264",
-                        fps = (m["fps"] as? Int) ?: 30,
-                        bitrateKbps = (m["bitrateKbps"] as? Int) ?: 0,
+                        fps = (m["fps"] as? Number)?.toInt() ?: 30,
+                        bitrateKbps = (m["bitrateKbps"] as? Number)?.toInt() ?: 0,
                         mimeType = (m["mimeType"] as? String) ?: "video/mp4",
                         isVideoOnly = (m["isVideoOnly"] as? Boolean) ?: true,
                     )
@@ -951,9 +997,12 @@ class OndaVideoActivity : Activity() {
                 // Fetch SponsorBlock & Subtitles in parallel without blocking video start!
                 launch { loadSponsorBlockSegments() }
                 launch { loadOnlineSubtitles() }
-            } catch (_: Exception) {
-                bufferingSpinner.visibility = View.GONE
-                showGesturePill("Failed to load video stream", autoHideMs = 3000L)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to load video stream", t)
+                if (!isFinishing && !isDestroyed && ::bufferingSpinner.isInitialized) {
+                    bufferingSpinner.visibility = View.GONE
+                    showGesturePill("Failed to load video stream", autoHideMs = 3000L)
+                }
             }
         }
     }
@@ -982,29 +1031,36 @@ class OndaVideoActivity : Activity() {
         val vOpt = selectedVideoOption ?: return
         val safePos = startPosMs.coerceAtLeast(0L)
 
-        val videoItem = MediaItem.Builder()
-            .setUri(vOpt.url)
-            .setMimeType(vOpt.mimeType)
-            .setCustomCacheKey("ondav_${videoId}_${vOpt.height}_${vOpt.codec}")
-            .build()
-        val videoSource = factory.createMediaSource(videoItem)
-
-        val aTrack = selectedAudioTrack
-        val source = if (vOpt.isVideoOnly && aTrack != null) {
-            val audioItem = MediaItem.Builder()
-                .setUri(aTrack.url)
-                .setMimeType(aTrack.mimeType)
-                .setCustomCacheKey("onda_${videoId}_${aTrack.id}_v")
+        try {
+            val videoItem = MediaItem.Builder()
+                .setUri(vOpt.url)
+                .setMimeType(vOpt.mimeType)
+                .setCustomCacheKey("ondav_${videoId}_${vOpt.height}_${vOpt.codec}")
                 .build()
-            val audioSource = factory.createMediaSource(audioItem)
-            MergingMediaSource(true, videoSource, audioSource)
-        } else {
-            videoSource
-        }
+            val videoSource = factory.createMediaSource(videoItem)
 
-        exo.setMediaSource(source, safePos)
-        exo.prepare()
-        exo.playWhenReady = true
+            val aTrack = selectedAudioTrack
+            val source = if (vOpt.isVideoOnly && aTrack != null) {
+                val audioItem = MediaItem.Builder()
+                    .setUri(aTrack.url)
+                    .setMimeType(aTrack.mimeType)
+                    .setCustomCacheKey("onda_${videoId}_${aTrack.id}_v")
+                    .build()
+                val audioSource = factory.createMediaSource(audioItem)
+                MergingMediaSource(true, videoSource, audioSource)
+            } else {
+                videoSource
+            }
+
+            exo.setMediaSource(source, safePos)
+            exo.prepare()
+            exo.playWhenReady = true
+        } catch (t: Throwable) {
+            Log.e(TAG, "playCurrentSelection failed", t)
+            bufferingSpinner.visibility = View.GONE
+            showGesturePill("Stream failed: ${t.message ?: "error"}", autoHideMs = 3000L)
+            setHudVisible(true)
+        }
     }
 
     private suspend fun loadSponsorBlockSegments() {
@@ -1507,22 +1563,36 @@ class OndaVideoActivity : Activity() {
     }
 
     private fun hideSystemBars() {
+        val decor = window.peekDecorView() ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.let { controller ->
-                controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                controller.systemBarsBehavior =
-                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            val controller = runCatching { window.insetsController }.getOrNull()
+                ?: runCatching { decor.windowInsetsController }.getOrNull()
+            if (controller != null) {
+                runCatching {
+                    controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    controller.systemBarsBehavior =
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
             }
         } else {
             @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-                    View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                )
+            runCatching {
+                decor.systemUiVisibility = (
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                        View.SYSTEM_UI_FLAG_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    )
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !isCurrentlyInPip()) {
+            hideSystemBars()
         }
     }
 
@@ -1546,15 +1616,25 @@ class OndaVideoActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (!isCurrentlyInPip()) {
-            hideSystemBars()
+        if (!isCurrentlyInPip() && ::rootLayout.isInitialized) {
+            rootLayout.post {
+                if (!isFinishing && !isDestroyed) hideSystemBars()
+            }
         }
-        rootLayout.post { applyAspectMode() }
+        if (::rootLayout.isInitialized) {
+            rootLayout.post {
+                if (!isFinishing && !isDestroyed) applyAspectMode()
+            }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        rootLayout.post { applyAspectMode() }
+        if (::rootLayout.isInitialized) {
+            rootLayout.post {
+                if (!isFinishing && !isDestroyed) applyAspectMode()
+            }
+        }
     }
 
     override fun onPause() {
@@ -1789,6 +1869,7 @@ class OndaVideoActivity : Activity() {
     }
 
     companion object {
+        private const val TAG = "OndaVideo"
         private const val GESTURE_NONE = 0
         private const val GESTURE_BRIGHTNESS = 1
         private const val GESTURE_VOLUME = 2
@@ -1818,5 +1899,6 @@ class OndaVideoActivity : Activity() {
         const val RESULT_AUDIO_TRACK_KEY = "audioTrackKey"
         const val RESULT_SPEED = "speed"
         const val RESULT_COMPLETED = "completed"
+        const val RESULT_ERROR = "error"
     }
 }

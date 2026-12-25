@@ -919,6 +919,7 @@ class VideoPlayerResult {
     this.audioTrackKey,
     this.speed = 1.0,
     this.completed = false,
+    this.error,
   });
 
   final int positionMs;
@@ -926,14 +927,19 @@ class VideoPlayerResult {
   final String? audioTrackKey;
   final double speed;
   final bool completed;
+  final String? error;
 
   factory VideoPlayerResult.fromNativeMap(Map<Object?, Object?> map) {
+    final rawError = map['error'] as String?;
     return VideoPlayerResult(
       positionMs: (map['positionMs'] as num?)?.toInt() ?? 0,
       switchToAudio: (map['switchToAudio'] as bool?) ?? false,
       audioTrackKey: map['audioTrackKey'] as String?,
       speed: ((map['speed'] as num?)?.toDouble() ?? 1.0).clamp(0.5, 2.5),
       completed: (map['completed'] as bool?) ?? false,
+      error: (rawError != null && rawError.trim().isNotEmpty)
+          ? rawError.trim()
+          : null,
     );
   }
 }
